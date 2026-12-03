@@ -1,0 +1,41 @@
+version: "3.8"
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: math-ai:0.0.1
+    env_file: .env
+    restart: unless-stopped
+    tty: true
+    working_dir: /home/tuandc
+    ports:
+      - "8000:8000"
+    networks:
+      - app-networks
+
+  db:
+    image: mysql:8.0.33
+    cap_add:
+      - SYS_NICE
+    restart: always
+    environment:
+      # - MYSQL_DATABASE=quotes
+      - MYSQL_ROOT_PASSWORD=boyhandsome
+    ports:
+      - '3307:3306'
+    volumes:
+      - db:/var/lib/mysql
+      - ./db:/docker-entrypoint-initdb.d/:ro
+    networks:
+      - app-networks
+
+networks:
+  app-networks:
+    name: app-networks
+    driver: bridge
+
+volumes:
+  db:
+    driver: local

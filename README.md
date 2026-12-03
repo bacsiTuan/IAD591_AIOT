@@ -1,0 +1,128 @@
+# Smart Parking Garage
+
+A FastAPI backend that reads a photo of a 4-slot garage with OpenAI vision. It tracks each car by license plate, bills parked cars, and sends a Telegram message when a car enters or leaves. A React dashboard shows the live status and each car's history.
+
+```
+backend/   FastAPI + SQLAlchemy (MySQL) + OpenAI + Telegram
+frontend/  Vite + React dashboard (no login)
+```
+
+## How it works
+
+1. Another app calls `POST /api/parking/check` about once a minute, with one photo of the garage.
+2. OpenAI vision returns, for slots 1–4 (left to right, divided by the white lines), whether the slot is occupied and the plate.
+3. The result is saved as a JSON snapshot in the `snapshots` table.
+4. The scan is compared with the open sessions in `parking_sessions`:
+   - **new plate** → session opened, Telegram "🚗 Car entered"
+   - **plate still there** → `last_seen_at` updated; marked **parked** once the stay is over 5 minutes
+   - **plate gone** → session closed (exit time = last time the car was seen), bill calculated, Telegram "🏁 Car left"
+5. Billing is counted from arrival, using the server's clock:
+   - 5 min or less → stop, **$0**
+   - otherwise **$1 per full hour**, plus **$0.50** if the leftover is under 30 min, or **$1** if it is 30 min or more
+
+   Examples: 20 min → $0.50 · 45 min → $1 · 1h10 → $1.50 · 1h40 → $2
+
+The prompt and rules are hardcoded in `backend/app/prompts.py` and `backend/app/config.py`.
+
+## Backend setup
+
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env        # then fill in DB, OpenAI and Telegram values
+```
+
+Create the database once (the tables are created automatically on startup):
+
+```sql
+CREATE DATABASE smart_parking CHARACTER SET utf8mb4;
+```
+
+> If you use the `db` service from `docker-compose.yml`, MySQL is on host port **3307**. Set `DB_PORT=3307` and `DB_USER=root` in `.env`.
+
+Run:
+
+```bash
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+API docs: http://localhost:8000/docs
+
+Test with a photo:
+
+```bash
+curl -F "image=@garage.jpg" http://localhost:8000/api/parking/check
+```
+
+Run the tests (they use SQLite and mock OpenAI and Telegram, so no keys are needed):
+
+```bash
+python -m pytest -q
+```
+
+### Telegram
+
+1. Create a bot with @BotFather and copy the token into `TELEGRAM_BOT_TOKEN`.
+2. Add the bot to your channel **as an admin**.
+3. Set `TELEGRAM_CHAT_ID` to `@your_channel` (public channel) or the numeric id, e.g. `-100…`.
+
+## Frontend setup
+
+```bash
+cd frontend
+npm install
+cp .env.example .env   # only if the API is not on http://localhost:8000
+npm run dev            # http://localhost:5173
+```
+
+If the dashboard runs on a different address, add it to `CORS_ORIGINS` in `backend/.env`.
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/parking/check` | multipart field `image`: analyze, store, diff, notify |
+| GET | `/api/parking/status` | 4 slots with plate, time in, elapsed, parked/stop, fee so far |
+| GET | `/api/sessions?limit=50` | latest sessions (all cars) |
+| GET | `/api/cars?q=` | every car: visits, total time, total bill |
+| GET | `/api/cars/{plate}/history` | one car's sessions |
+| POST | `/api/alerts` | fire / flood sensor alert → funny Telegram message. JSON body: `{"type": "fire" \| "flood", "location": "optional", "details": "optional"}` |
+| GET | `/api/health` | health check |
+
+### `POST /api/parking/check`
+
+Called by the camera app about once a minute. Body is `multipart/form-data` with one field, `image`.
+
+```bash
+curl -X POST http://localhost:8000/api/parking/check \
+  -F "image=@garage.jpg"
+```
+
+Returns the 4 slots plus what changed in this scan (`entered`, `still_parked`, `left`). Returns `502` if OpenAI cannot be reached, and nothing is saved in that case.
+
+### `POST /api/alerts`
+
+Called by the fire / flood sensors. Sends a funny message to the Telegram channel.
+
+| Field | Required | Notes |
+|---|---|---|
+| `type` | yes | `"fire"` or `"flood"` (anything else returns `422`) |
+| `location` | no | free text, up to 200 characters |
+| `details` | no | free text, up to 1000 characters |
+
+```bash
+# Flood
+curl -X POST http://localhost:8000/api/alerts \
+  -H "Content-Type: application/json" \
+  -d '{"type": "flood", "location": "Garage A", "details": "Water on the floor near slot 3"}'
+
+# Fire (only the required field)
+curl -X POST http://localhost:8000/api/alerts \
+  -H "Content-Type: application/json" \
+  -d '{"type": "fire"}'
+```
+
+Success: `{"status": "sent", "type": "flood", "sent_at": "2026-12-03T12:10:44"}`.
+If the message could not be delivered to Telegram, it returns `502` so the sensor can retry. The jokes are in `backend/app/services/alerts.py`.

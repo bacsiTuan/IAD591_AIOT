@@ -1,0 +1,150 @@
+"""Read-only endpoints used by the React dashboard."""
+
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.config import SLOT_COUNT
+from app.database import get_db
+from app.models import STATUS_ACTIVE, ParkingSession, Snapshot
+from app.schemas import CarHistory, CarSummary, SessionOut, SlotStatus, StatusResponse
+from app.services.billing import calculate_fee, is_parked, minutes_between
+
+router = APIRouter(prefix="/api", tags=["dashboard"])
+
+
+def _session_out(s: ParkingSession, now: datetime) -> SessionOut:
+    if s.status == STATUS_ACTIVE:
+        minutes = minutes_between(s.entered_at, now)
+        amount = float(calculate_fee(minutes))
+        parked = is_parked(minutes)
+    else:
+        minutes = s.duration_minutes or 0
+        amount = float(s.amount or 0)
+        parked = s.is_parked
+    return SessionOut(
+        id=s.id,
+        plate=s.plate,
+        slot=s.slot,
+        entered_at=s.entered_at,
+        last_seen_at=s.last_seen_at,
+        exited_at=s.exited_at,
+        status=s.status,
+        is_parked=parked,
+        duration_minutes=minutes,
+        amount=amount,
+    )
+
+
+@router.get("/health")
+def health():
+    return {"status": "ok", "server_time": datetime.now().replace(microsecond=0)}
+
+
+@router.get("/parking/status", response_model=StatusResponse)
+def parking_status(db: Session = Depends(get_db)):
+    now = datetime.now().replace(microsecond=0)
+    latest = db.scalars(select(Snapshot).order_by(Snapshot.id.desc()).limit(1)).first()
+    active = db.scalars(
+        select(ParkingSession).where(ParkingSession.status == STATUS_ACTIVE)
+    ).all()
+    by_slot = {s.slot: s for s in active}
+    latest_slots = {s["slot"]: s for s in (latest.slots if latest else [])}
+
+    slots: list[SlotStatus] = []
+    for n in range(1, SLOT_COUNT + 1):
+        session = by_slot.get(n)
+        if session:
+            minutes = minutes_between(session.entered_at, now)
+            slots.append(
+                SlotStatus(
+                    slot=n,
+                    occupied=True,
+                    plate=session.plate,
+                    session_id=session.id,
+                    entered_at=session.entered_at,
+                    elapsed_minutes=minutes,
+                    is_parked=is_parked(minutes),
+                    current_fee=float(calculate_fee(minutes)),
+                )
+            )
+        else:
+            # Car present but plate unreadable in the latest scan
+            reading = latest_slots.get(n, {})
+            slots.append(SlotStatus(slot=n, occupied=bool(reading.get("occupied")), plate=None))
+
+    occupied = sum(1 for s in slots if s.occupied)
+    return StatusResponse(
+        updated_at=latest.captured_at if latest else None,
+        server_time=now,
+        occupied_count=occupied,
+        free_count=SLOT_COUNT - occupied,
+        slots=slots,
+    )
+
+
+@router.get("/sessions", response_model=list[SessionOut])
+def recent_sessions(limit: int = Query(50, ge=1, le=500), db: Session = Depends(get_db)):
+    now = datetime.now().replace(microsecond=0)
+    rows = db.scalars(
+        select(ParkingSession)
+        .order_by(ParkingSession.last_seen_at.desc(), ParkingSession.id.desc())
+        .limit(limit)
+    ).all()
+    return [_session_out(s, now) for s in rows]
+
+
+@router.get("/cars", response_model=list[CarSummary])
+def list_cars(q: str | None = None, db: Session = Depends(get_db)):
+    now = datetime.now().replace(microsecond=0)
+    stmt = select(ParkingSession)
+    if q:
+        stmt = stmt.where(ParkingSession.plate.like(f"%{q.strip().upper()}%"))
+    rows = db.scalars(stmt).all()
+
+    cars: dict[str, dict] = {}
+    for s in rows:
+        out = _session_out(s, now)
+        car = cars.setdefault(
+            s.plate,
+            {
+                "plate": s.plate,
+                "visits": 0,
+                "total_minutes": 0,
+                "total_amount": 0.0,
+                "last_seen_at": s.last_seen_at,
+                "is_here": False,
+            },
+        )
+        car["visits"] += 1
+        car["total_minutes"] += out.duration_minutes
+        car["total_amount"] += out.amount
+        car["last_seen_at"] = max(car["last_seen_at"], s.last_seen_at)
+        car["is_here"] = car["is_here"] or s.status == STATUS_ACTIVE
+
+    result = [CarSummary(**c) for c in cars.values()]
+    result.sort(key=lambda c: c.last_seen_at, reverse=True)
+    return result
+
+
+@router.get("/cars/{plate}/history", response_model=CarHistory)
+def car_history(plate: str, db: Session = Depends(get_db)):
+    now = datetime.now().replace(microsecond=0)
+    plate = plate.strip().upper()
+    rows = db.scalars(
+        select(ParkingSession)
+        .where(ParkingSession.plate == plate)
+        .order_by(ParkingSession.entered_at.desc())
+    ).all()
+    if not rows:
+        raise HTTPException(404, f"No history for plate {plate}")
+    sessions = [_session_out(s, now) for s in rows]
+    return CarHistory(
+        plate=plate,
+        visits=len(sessions),
+        total_minutes=sum(s.duration_minutes for s in sessions),
+        total_amount=round(sum(s.amount for s in sessions), 2),
+        sessions=sessions,
+    )
