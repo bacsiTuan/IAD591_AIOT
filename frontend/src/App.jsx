@@ -1,6 +1,7 @@
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import Status from "./pages/Status.jsx";
 import History from "./pages/History.jsx";
+import Subscriptions from "./pages/Subscriptions.jsx";
 
 export default function App() {
   return (
@@ -12,6 +13,7 @@ export default function App() {
             Live status
           </NavLink>
           <NavLink to="/history">Car history</NavLink>
+          <NavLink to="/subscriptions">Monthly passes</NavLink>
         </nav>
       </header>
       <main>
@@ -19,6 +21,7 @@ export default function App() {
           <Route path="/" element={<Status />} />
           <Route path="/history" element={<History />} />
           <Route path="/history/:plate" element={<History />} />
+          <Route path="/subscriptions" element={<Subscriptions />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

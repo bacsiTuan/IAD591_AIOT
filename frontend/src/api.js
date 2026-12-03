@@ -1,25 +1,59 @@
 const BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
-async function get(path) {
-  const res = await fetch(`${BASE}${path}`);
+// FastAPI errors: {"detail": "text"} or, for validation, {"detail": [{"msg": "..."}, ...]}
+function errorText(detail, fallback) {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((d) => d.msg.replace(/^Value error, /, "")).join("; ");
+  return fallback;
+}
+
+async function request(path, options = {}) {
+  const res = await fetch(`${BASE}${path}`, options);
   if (!res.ok) {
     let detail = res.statusText;
     try {
-      detail = (await res.json()).detail || detail;
+      detail = errorText((await res.json()).detail, detail);
     } catch {
       /* not JSON */
     }
     throw new Error(`${res.status}: ${detail}`);
   }
-  return res.json();
+  return res.status === 204 ? null : res.json();
 }
+
+const get = (path) => request(path);
+const send = (method, path, body) =>
+  request(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
 
 export const api = {
   status: () => get("/api/parking/status"),
   sessions: (limit = 50) => get(`/api/sessions?limit=${limit}`),
   cars: (q = "") => get(`/api/cars${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   carHistory: (plate) => get(`/api/cars/${encodeURIComponent(plate)}/history`),
+  subscriptions: (q = "") => get(`/api/subscriptions${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  addSubscription: (data) => send("POST", "/api/subscriptions", data),
+  deleteSubscription: (id) => send("DELETE", `/api/subscriptions/${id}`),
 };
+
+export function sessionType(s) {
+  if (s.subscribed) return "Monthly";
+  return s.is_parked ? "Parked" : "Stop";
+}
+
+// "2026-12-03" -> local date without a timezone shift
+export function fmtDate(value) {
+  if (!value) return "—";
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString([], {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+}
 
 // Backend sends naive local times like "2026-12-03T10:15:00" (server clock).
 export function fmtTime(value) {

@@ -51,6 +51,53 @@ def test_check_then_dashboard(db, monkeypatch):
         assert len(client.get("/api/sessions").json()) == 1
 
 
+def test_subscription_add_list_delete(db):
+    from datetime import date, timedelta
+
+    today = date.today()
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/subscriptions",
+            json={
+                "plate": " 30a 123.45 ",
+                "owner_name": "Alice",
+                "start_date": today.isoformat(),
+                "end_date": (today + timedelta(days=30)).isoformat(),
+            },
+        )
+        assert r.status_code == 201, r.text
+        sub = r.json()
+        assert sub["plate"] == "30A123.45"  # same cleaning as camera plates
+        assert sub["state"] == "active"
+
+        expired = client.post(
+            "/api/subscriptions",
+            json={
+                "plate": "OLD-1",
+                "start_date": (today - timedelta(days=60)).isoformat(),
+                "end_date": (today - timedelta(days=30)).isoformat(),
+            },
+        ).json()
+        assert expired["state"] == "expired"
+
+        bad = client.post(
+            "/api/subscriptions",
+            json={"plate": "X-1", "start_date": "2026-12-10", "end_date": "2026-12-01"},
+        )
+        assert bad.status_code == 422
+        assert client.post(
+            "/api/subscriptions",
+            json={"plate": " -- ", "start_date": "2026-12-01", "end_date": "2026-12-31"},
+        ).status_code == 422
+
+        assert len(client.get("/api/subscriptions").json()) == 2
+        assert [s["plate"] for s in client.get("/api/subscriptions?q=30a").json()] == ["30A123.45"]
+
+        assert client.delete(f"/api/subscriptions/{sub['id']}").status_code == 204
+        assert client.delete(f"/api/subscriptions/{sub['id']}").status_code == 404
+        assert [s["plate"] for s in client.get("/api/subscriptions").json()] == ["OLD-1"]
+
+
 def test_rejects_non_image(db):
     with TestClient(app) as client:
         r = client.post("/api/parking/check", files={"image": ("a.txt", b"hello", "text/plain")})

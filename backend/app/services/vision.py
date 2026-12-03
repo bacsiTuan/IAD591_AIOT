@@ -70,9 +70,10 @@ def normalize_slots(raw: dict) -> list[dict]:
     - two cars claiming the same slot: the less confident one moves to its x_center slot
       if that slot is free, otherwise it is dropped (logged).
     - the same plate never appears in two slots (keeps the higher-confidence one).
+    - `blocker` describes non-car objects (chair, motorbike, ...) standing in the slot.
     """
     by_slot: dict[int, dict] = {
-        n: {"slot": n, "occupied": False, "plate": None, "confidence": 0.0}
+        n: {"slot": n, "occupied": False, "plate": None, "confidence": 0.0, "blocker": None}
         for n in range(1, SLOT_COUNT + 1)
     }
 
@@ -110,12 +111,22 @@ def normalize_slots(raw: dict) -> list[dict]:
                 log.warning("Two cars reported in slot %s; dropping %s", target, car["plate"])
                 continue
         taken.add(target)
-        by_slot[target] = {
-            "slot": target,
-            "occupied": True,
-            "plate": car["plate"],
-            "confidence": car["confidence"],
-        }
+        by_slot[target].update(
+            occupied=True, plate=car["plate"], confidence=car["confidence"]
+        )
+
+    blockers: dict[int, list[str]] = {}
+    for item in raw.get("obstacles", []) or []:
+        x = _to_float(item.get("x_center"))
+        slot = _to_int(item.get("slot"))
+        if slot not in by_slot:
+            slot = slot_from_x(x) if x is not None else None
+        if slot is None:
+            continue
+        desc = (item.get("description") or "").strip() or "unknown object"
+        blockers.setdefault(slot, []).append(desc)
+    for n, descs in blockers.items():
+        by_slot[n]["blocker"] = ", ".join(descs)
 
     best_for_plate: dict[str, int] = {}
     for n, s in by_slot.items():

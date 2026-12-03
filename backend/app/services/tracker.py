@@ -4,6 +4,8 @@
 - plate seen, open session          -> still there: update last_seen / slot / is_parked
 - open session, plate not seen      -> car left: close session at `now` (system time),
                                        compute duration and bill
+- plate with a monthly subscription valid on the scan's date -> never billed
+- non-car object appears in a slot  -> "slot blocked" alert; when it is gone -> "slot clear"
 """
 
 from dataclasses import dataclass, field
@@ -12,8 +14,9 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import STATUS_ACTIVE, STATUS_COMPLETED, ParkingSession, Snapshot
+from app.models import STATUS_ACTIVE, STATUS_COMPLETED, ParkingSession, Snapshot, Subscription
 from app.services.billing import calculate_fee, format_duration, is_parked, minutes_between
+from app.services.subscriptions import active_subscriptions
 
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
 
@@ -26,21 +29,28 @@ class ScanResult:
     entered: list[dict] = field(default_factory=list)
     still_parked: list[dict] = field(default_factory=list)
     left: list[dict] = field(default_factory=list)
+    blocked: list[dict] = field(default_factory=list)
+    cleared: list[dict] = field(default_factory=list)
     notifications: list[str] = field(default_factory=list)
 
 
-def _enter_message(s: ParkingSession) -> str:
-    return (
+def _enter_message(s: ParkingSession, sub: Subscription | None) -> str:
+    text = (
         "🚗 Car entered\n"
         f"Plate: {s.plate}\n"
         f"Slot: {s.slot}\n"
         f"Time: {s.entered_at.strftime(TIME_FMT)}"
     )
+    if sub:
+        text += f"\n🎫 Monthly pass, valid until {sub.end_date.isoformat()}"
+    return text
 
 
 def _leave_message(s: ParkingSession) -> str:
     minutes = s.duration_minutes or 0
-    if s.is_parked:
+    if s.subscribed:
+        bill = f"Duration: {format_duration(minutes)}\n🎫 Monthly pass — no charge"
+    elif s.is_parked:
         bill = f"Duration: {format_duration(minutes)}\nBill: ${s.amount:.2f}"
     else:
         bill = f"Short stop ({format_duration(minutes)}) — no charge"
@@ -54,12 +64,28 @@ def _leave_message(s: ParkingSession) -> str:
     )
 
 
+def _blocked_message(slot: int, blocker: str, now: datetime) -> str:
+    return (
+        f"🚧 Slot {slot} is blocked\n"
+        f"Object: {blocker}\n"
+        f"Time: {now.strftime(TIME_FMT)}\n"
+        "Please clear it so a car can park there."
+    )
+
+
+def _cleared_message(slot: int, blocker: str, now: datetime) -> str:
+    return f"✅ Slot {slot} is clear again (was: {blocker})\nTime: {now.strftime(TIME_FMT)}"
+
+
 def process_scan(
     db: Session, slots: list[dict], raw: dict | None, now: datetime | None = None
 ) -> ScanResult:
     """Persists the snapshot and updates sessions. Commits on success.
     Telegram messages are returned (not sent) so the caller sends them after commit."""
     now = (now or datetime.now()).replace(microsecond=0)
+
+    previous = db.scalars(select(Snapshot).order_by(Snapshot.id.desc()).limit(1)).first()
+    prev_blockers = {s["slot"]: s.get("blocker") for s in (previous.slots if previous else [])}
 
     snapshot = Snapshot(captured_at=now, slots=slots, raw_model_output=raw)
     db.add(snapshot)
@@ -72,10 +98,13 @@ def process_scan(
             select(ParkingSession).where(ParkingSession.status == STATUS_ACTIVE)
         ).all()
     }
+    # Compared with the scan's own time, so a pass that ends today still covers today.
+    subs = active_subscriptions(db, now.date())
 
     result = ScanResult(snapshot_id=snapshot.id, captured_at=now, slots=slots)
 
     for plate, slot in current.items():
+        sub = subs.get(plate)
         session = active.get(plate)
         if session is None:
             session = ParkingSession(
@@ -85,16 +114,20 @@ def process_scan(
                 last_seen_at=now,
                 status=STATUS_ACTIVE,
                 is_parked=False,
+                subscribed=sub is not None,
                 first_snapshot_id=snapshot.id,
                 last_snapshot_id=snapshot.id,
             )
             db.add(session)
-            result.entered.append({"plate": plate, "slot": slot, "entered_at": now})
-            result.notifications.append(_enter_message(session))
+            result.entered.append(
+                {"plate": plate, "slot": slot, "entered_at": now, "subscribed": sub is not None}
+            )
+            result.notifications.append(_enter_message(session, sub))
         else:
             session.slot = slot
             session.last_seen_at = now
             session.last_snapshot_id = snapshot.id
+            session.subscribed = sub is not None
             minutes = minutes_between(session.entered_at, now)
             session.is_parked = is_parked(minutes)
             result.still_parked.append(
@@ -104,7 +137,8 @@ def process_scan(
                     "entered_at": session.entered_at,
                     "elapsed_minutes": minutes,
                     "is_parked": session.is_parked,
-                    "current_fee": float(calculate_fee(minutes)),
+                    "subscribed": session.subscribed,
+                    "current_fee": float(calculate_fee(minutes, subscribed=session.subscribed)),
                 }
             )
 
@@ -116,7 +150,8 @@ def process_scan(
         minutes = minutes_between(session.entered_at, session.exited_at)
         session.duration_minutes = minutes
         session.is_parked = is_parked(minutes)
-        session.amount = calculate_fee(minutes)
+        session.subscribed = plate in subs
+        session.amount = calculate_fee(minutes, subscribed=session.subscribed)
         session.status = STATUS_COMPLETED
         result.left.append(
             {
@@ -126,10 +161,21 @@ def process_scan(
                 "exited_at": session.exited_at,
                 "duration_minutes": minutes,
                 "is_parked": session.is_parked,
+                "subscribed": session.subscribed,
                 "amount": float(session.amount),
             }
         )
         result.notifications.append(_leave_message(session))
+
+    # Alert only when a slot changes state, so a chair left for an hour is reported once.
+    for s in slots:
+        blocker, before = s.get("blocker"), prev_blockers.get(s["slot"])
+        if blocker and not before:
+            result.blocked.append({"slot": s["slot"], "blocker": blocker})
+            result.notifications.append(_blocked_message(s["slot"], blocker, now))
+        elif before and not blocker:
+            result.cleared.append({"slot": s["slot"], "blocker": before})
+            result.notifications.append(_cleared_message(s["slot"], before, now))
 
     db.commit()
     return result

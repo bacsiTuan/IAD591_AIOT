@@ -9,6 +9,8 @@
   --carpet: #b3261e;
   --parked: #16a34a;
   --stop: #d97706;
+  --monthly: #7c3aed;
+  --blocked: #dc2626;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -109,6 +111,22 @@ button:hover { background: #eef0f3; }
 .slot dd { margin: 0; text-align: right; }
 .slot-parked { box-shadow: inset 0 4px 0 var(--parked); }
 .slot-stop { box-shadow: inset 0 4px 0 var(--stop); }
+.slot-monthly { box-shadow: inset 0 4px 0 var(--monthly); }
+.slot-blocked {
+  box-shadow: inset 0 4px 0 var(--blocked);
+  background: repeating-linear-gradient(45deg, #2a1d1d 0 14px, #1b1d22 14px 28px);
+}
+.blocker-text { text-align: center; color: #fecaca; font-size: 14px; }
+.blocker-note {
+  margin-top: auto;
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(220, 38, 38, 0.2);
+  color: #fecaca;
+  font-size: 12px;
+  text-align: center;
+}
 
 .badge {
   display: inline-block;
@@ -120,6 +138,35 @@ button:hover { background: #eef0f3; }
 }
 .badge-parked { background: var(--parked); }
 .badge-stop { background: var(--stop); }
+.badge-monthly { background: var(--monthly); }
+.badge-blocked { background: var(--blocked); }
+.badge-active { background: var(--parked); }
+.badge-upcoming { background: #2563eb; }
+.badge-expired { background: #9ca3af; }
+.stat-blocked { border-color: var(--blocked); }
+.stat-blocked strong { color: var(--blocked); }
+
+.pass-form label { display: block; font-size: 13px; color: var(--muted); }
+.pass-form input { margin-top: 4px; color: var(--text); }
+.pass-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+button.primary {
+  padding: 10px 18px;
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+  font-weight: 600;
+}
+button.primary:hover { background: #1d4ed8; }
+button.primary:disabled { opacity: 0.6; cursor: default; }
+button.danger { padding: 5px 12px; color: var(--blocked); border-color: #fecaca; font-size: 13px; }
+button.danger:hover { background: #fdecea; }
+.notice {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #e8f5ec;
+  color: #14532d;
+}
 
 table {
   width: 100%;

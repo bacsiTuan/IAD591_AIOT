@@ -6,15 +6,15 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import models  # noqa: F401  (registers tables on Base.metadata)
 from app.config import get_settings
-from app.database import Base, engine
-from app.routers import alerts, dashboard, parking
+from app.database import ensure_schema
+from app.routers import alerts, dashboard, parking, subscriptions
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    ensure_schema()
     yield
 
 
@@ -31,3 +31,4 @@ app.add_middleware(
 app.include_router(parking.router)
 app.include_router(dashboard.router)
 app.include_router(alerts.router)
+app.include_router(subscriptions.router)

@@ -1,7 +1,22 @@
 import { Link } from "react-router-dom";
 import { fmtDuration, fmtMoney, fmtTime } from "../api.js";
 
+function BlockerNote({ blocker }) {
+  return blocker ? <div className="blocker-note">🚧 {blocker}</div> : null;
+}
+
 export default function SlotCard({ slot }) {
+  if (!slot.occupied && slot.blocker) {
+    return (
+      <div className="slot slot-blocked">
+        <div className="slot-number">Slot {slot.slot}</div>
+        <div className="car">🚧</div>
+        <span className="badge badge-blocked">BLOCKED</span>
+        <div className="blocker-text">{slot.blocker}</div>
+      </div>
+    );
+  }
+
   if (!slot.occupied) {
     return (
       <div className="slot slot-free">
@@ -17,28 +32,29 @@ export default function SlotCard({ slot }) {
         <div className="slot-number">Slot {slot.slot}</div>
         <div className="car">🚗</div>
         <div className="plate plate-unknown">Plate unreadable</div>
+        <BlockerNote blocker={slot.blocker} />
       </div>
     );
   }
 
+  const kind = slot.subscribed ? "monthly" : slot.is_parked ? "parked" : "stop";
   return (
-    <div className={`slot ${slot.is_parked ? "slot-parked" : "slot-stop"}`}>
+    <div className={`slot slot-${kind}`}>
       <div className="slot-number">Slot {slot.slot}</div>
       <div className="car">🚗</div>
       <Link className="plate" to={`/history/${encodeURIComponent(slot.plate)}`}>
         {slot.plate}
       </Link>
-      <span className={`badge ${slot.is_parked ? "badge-parked" : "badge-stop"}`}>
-        {slot.is_parked ? "PARKED" : "STOP"}
-      </span>
+      <span className={`badge badge-${kind}`}>{kind.toUpperCase()}</span>
       <dl>
         <dt>In</dt>
         <dd>{fmtTime(slot.entered_at)}</dd>
         <dt>Time</dt>
         <dd>{fmtDuration(slot.elapsed_minutes)}</dd>
         <dt>Fee so far</dt>
-        <dd className="money">{fmtMoney(slot.current_fee)}</dd>
+        <dd className="money">{slot.subscribed ? "Monthly pass" : fmtMoney(slot.current_fee)}</dd>
       </dl>
+      <BlockerNote blocker={slot.blocker} />
     </div>
   );
 }

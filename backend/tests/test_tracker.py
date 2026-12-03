@@ -1,9 +1,9 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
 
-from app.models import STATUS_ACTIVE, STATUS_COMPLETED, ParkingSession, Snapshot
+from app.models import STATUS_ACTIVE, STATUS_COMPLETED, ParkingSession, Snapshot, Subscription
 from app.services.tracker import process_scan
 from app.services.vision import normalize_slots
 
@@ -32,9 +32,84 @@ def scan(**plates_by_slot):
     return normalize_slots(raw), raw
 
 
-def run(db, at_minutes, **plates):
+def run(db, at_minutes, obstacles=(), **plates):
+    """obstacles: [(slot, "description"), ...]"""
     slots, raw = scan(**plates)
+    if obstacles:
+        raw["obstacles"] = [
+            {"description": d, "position": "", "x_center": X_CENTER[n], "slot": n}
+            for n, d in obstacles
+        ]
+        slots = normalize_slots(raw)
     return process_scan(db, slots, raw, now=T0 + timedelta(minutes=at_minutes))
+
+
+def add_pass(db, plate, start, end):
+    db.add(Subscription(plate=plate, start_date=start, end_date=end, created_at=T0))
+    db.commit()
+
+
+def test_subscribed_car_is_not_billed(db):
+    add_pass(db, "30A-12345", date(2026, 12, 1), date(2026, 12, 31))
+    r = run(db, 0, s1="30A-12345", s2="51F-99999")
+    assert {e["plate"]: e["subscribed"] for e in r.entered} == {
+        "30A-12345": True,
+        "51F-99999": False,
+    }
+    assert "Monthly pass, valid until 2026-12-31" in r.notifications[0]
+
+    r = run(db, 90, s1="30A-12345", s2="51F-99999")
+    fees = {e["plate"]: e["current_fee"] for e in r.still_parked}
+    assert fees == {"30A-12345": 0.0, "51F-99999": 2.0}
+
+    r = run(db, 100)
+    left = {e["plate"]: e for e in r.left}
+    assert left["30A-12345"]["amount"] == 0 and left["30A-12345"]["subscribed"] is True
+    assert left["51F-99999"]["amount"] == 2.0
+    assert any("Monthly pass — no charge" in m for m in r.notifications)
+
+
+def test_expired_or_future_pass_is_billed(db):
+    add_pass(db, "AAA-111", date(2026, 11, 1), date(2026, 11, 30))  # ended yesterday
+    add_pass(db, "BBB-222", date(2026, 12, 4), date(2027, 1, 3))  # starts tomorrow
+    run(db, 0, s1="AAA-111", s2="BBB-222")
+    r = run(db, 60)
+    assert [e["amount"] for e in r.left] == [1.0, 1.0]
+    assert not any(e["subscribed"] for e in r.left)
+
+
+def test_pass_ending_today_still_covers_today(db):
+    add_pass(db, "AAA-111", date(2026, 11, 3), date(2026, 12, 3))
+    run(db, 0, s1="AAA-111")
+    r = run(db, 120)
+    assert r.left[0]["amount"] == 0
+
+
+def test_blocker_alert_sent_once_then_cleared(db):
+    r = run(db, 0, obstacles=[(3, "red plastic chair")], s1="AAA-111")
+    assert r.blocked == [{"slot": 3, "blocker": "red plastic chair"}]
+    assert r.slots[2]["blocker"] == "red plastic chair" and r.slots[2]["occupied"] is False
+    assert any("🚧 Slot 3 is blocked" in m and "red plastic chair" in m for m in r.notifications)
+
+    r = run(db, 1, obstacles=[(3, "red plastic chair")], s1="AAA-111")
+    assert r.blocked == [] and r.notifications == []  # no repeat while it stays
+
+    r = run(db, 2, s1="AAA-111")
+    assert r.cleared == [{"slot": 3, "blocker": "red plastic chair"}]
+    assert any("Slot 3 is clear again" in m for m in r.notifications)
+
+
+def test_several_obstacles_in_one_slot_are_joined():
+    raw = {
+        "cars": [],
+        "obstacles": [
+            {"description": "motorbike", "position": "", "x_center": 0.9, "slot": 4},
+            {"description": "helmet", "position": "", "x_center": 0.85, "slot": 0},
+        ],
+    }
+    slots = normalize_slots(raw)
+    assert slots[3]["blocker"] == "motorbike, helmet"
+    assert [s["blocker"] for s in slots[:3]] == [None, None, None]
 
 
 def test_parked_car_lifecycle(db):
@@ -81,7 +156,9 @@ def test_car_leaves_slot1_while_other_enters_slot2(db):
     """Regression: new car in slot 2 must not be reported as slot 1."""
     run(db, 0, s1="AAA-111")
     r = run(db, 30, s2="BBB-222")
-    assert r.entered == [{"plate": "BBB-222", "slot": 2, "entered_at": T0 + timedelta(minutes=30)}]
+    assert r.entered == [
+        {"plate": "BBB-222", "slot": 2, "entered_at": T0 + timedelta(minutes=30), "subscribed": False}
+    ]
     assert r.left[0]["plate"] == "AAA-111" and r.left[0]["slot"] == 1
     assert r.slots[0]["occupied"] is False
     assert r.slots[1]["plate"] == "BBB-222"

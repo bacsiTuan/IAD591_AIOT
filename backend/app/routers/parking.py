@@ -53,5 +53,7 @@ async def check_parking_slot(image: UploadFile = File(..., description="Photo of
             "entered": result.entered,
             "still_parked": result.still_parked,
             "left": result.left,
+            "blocked": result.blocked,
+            "cleared": result.cleared,
         },
     )

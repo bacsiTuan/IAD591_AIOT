@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -39,9 +39,27 @@ class ParkingSession(Base):
     is_parked: Mapped[bool] = mapped_column(Boolean, default=False)
     duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    # True when the plate had a valid monthly subscription at the last scan; such stays are free.
+    subscribed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     first_snapshot_id: Mapped[int | None] = mapped_column(
         ForeignKey("snapshots.id"), nullable=True
     )
     last_snapshot_id: Mapped[int | None] = mapped_column(
         ForeignKey("snapshots.id"), nullable=True
     )
+
+
+class Subscription(Base):
+    """A monthly pass. The plate parks for free on every day from start_date to end_date
+    (both included). A plate may have several rows, e.g. one per month."""
+
+    __tablename__ = "subscriptions"
+    __table_args__ = (Index("ix_subscriptions_plate_dates", "plate", "start_date", "end_date"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    plate: Mapped[str] = mapped_column(String(32))
+    owner_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)

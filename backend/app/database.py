@@ -1,6 +1,8 @@
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+import logging
+
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -20,6 +22,23 @@ else:
 
 engine = create_engine(_url, **_kwargs)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+# Columns added after the first release. create_all() creates missing tables but never
+# changes an existing one, so these are added by hand: (table, column, SQL type + default).
+_ADDED_COLUMNS = [
+    ("parking_sessions", "subscribed", "BOOLEAN NOT NULL DEFAULT 0"),
+]
+
+
+def ensure_schema() -> None:
+    Base.metadata.create_all(bind=engine)
+    insp = inspect(engine)
+    for table, column, ddl in _ADDED_COLUMNS:
+        if column not in {c["name"] for c in insp.get_columns(table)}:
+            logging.getLogger(__name__).info("Adding column %s.%s", table, column)
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
 
 
 def get_db() -> Iterator[Session]:

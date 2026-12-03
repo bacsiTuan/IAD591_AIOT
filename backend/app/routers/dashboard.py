@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api", tags=["dashboard"])
 def _session_out(s: ParkingSession, now: datetime) -> SessionOut:
     if s.status == STATUS_ACTIVE:
         minutes = minutes_between(s.entered_at, now)
-        amount = float(calculate_fee(minutes))
+        amount = float(calculate_fee(minutes, subscribed=s.subscribed))
         parked = is_parked(minutes)
     else:
         minutes = s.duration_minutes or 0
@@ -33,6 +33,7 @@ def _session_out(s: ParkingSession, now: datetime) -> SessionOut:
         exited_at=s.exited_at,
         status=s.status,
         is_parked=parked,
+        subscribed=s.subscribed,
         duration_minutes=minutes,
         amount=amount,
     )
@@ -56,6 +57,8 @@ def parking_status(db: Session = Depends(get_db)):
     slots: list[SlotStatus] = []
     for n in range(1, SLOT_COUNT + 1):
         session = by_slot.get(n)
+        reading = latest_slots.get(n, {})
+        blocker = reading.get("blocker")
         if session:
             minutes = minutes_between(session.entered_at, now)
             slots.append(
@@ -63,24 +66,31 @@ def parking_status(db: Session = Depends(get_db)):
                     slot=n,
                     occupied=True,
                     plate=session.plate,
+                    blocker=blocker,
                     session_id=session.id,
                     entered_at=session.entered_at,
                     elapsed_minutes=minutes,
                     is_parked=is_parked(minutes),
-                    current_fee=float(calculate_fee(minutes)),
+                    subscribed=session.subscribed,
+                    current_fee=float(calculate_fee(minutes, subscribed=session.subscribed)),
                 )
             )
         else:
-            # Car present but plate unreadable in the latest scan
-            reading = latest_slots.get(n, {})
-            slots.append(SlotStatus(slot=n, occupied=bool(reading.get("occupied")), plate=None))
+            # Empty, blocked by an object, or a car whose plate was unreadable
+            slots.append(
+                SlotStatus(
+                    slot=n, occupied=bool(reading.get("occupied")), plate=None, blocker=blocker
+                )
+            )
 
     occupied = sum(1 for s in slots if s.occupied)
+    blocked = sum(1 for s in slots if s.blocker and not s.occupied)
     return StatusResponse(
         updated_at=latest.captured_at if latest else None,
         server_time=now,
         occupied_count=occupied,
-        free_count=SLOT_COUNT - occupied,
+        blocked_count=blocked,
+        free_count=SLOT_COUNT - occupied - blocked,
         slots=slots,
     )
 

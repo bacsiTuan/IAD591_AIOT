@@ -21,6 +21,8 @@ frontend/  Vite + React dashboard (no login)
    - otherwise **$1 per full hour**, plus **$0.50** if the leftover is under 30 min, or **$1** if it is 30 min or more
 
    Examples: 20 min → $0.50 · 45 min → $1 · 1h10 → $1.50 · 1h40 → $2
+6. **Monthly passes:** a plate with a pass in the `subscriptions` table is never billed while the pass is valid. The pass is checked against the date of each scan, and both the start date and the end date count as valid days. Passes are added and removed on the dashboard's **Monthly passes** page.
+7. **Blocked slots:** OpenAI also reports objects in a slot that are not cars (a motorbike, a chair, a box, ...). When a slot becomes blocked, Telegram gets "🚧 Slot N is blocked". When the object is gone, it gets "✅ Slot N is clear again". There is one message per change, not one per scan.
 
 The prompt and rules are hardcoded in `backend/app/prompts.py` and `backend/app/config.py`.
 
@@ -34,7 +36,7 @@ pip install -r requirements.txt
 cp .env.example .env        # then fill in DB, OpenAI and Telegram values
 ```
 
-Create the database once (the tables are created automatically on startup):
+Create the database once. The tables are created automatically on startup, and columns added in later versions (e.g. `parking_sessions.subscribed`) are added to an existing database the same way:
 
 ```sql
 CREATE DATABASE smart_parking CHARACTER SET utf8mb4;
@@ -88,6 +90,9 @@ If the dashboard runs on a different address, add it to `CORS_ORIGINS` in `backe
 | GET | `/api/sessions?limit=50` | latest sessions (all cars) |
 | GET | `/api/cars?q=` | every car: visits, total time, total bill |
 | GET | `/api/cars/{plate}/history` | one car's sessions |
+| GET | `/api/subscriptions?q=` | monthly passes, each with `state`: `active`, `upcoming` or `expired` |
+| POST | `/api/subscriptions` | add a pass. JSON body: `{"plate": "30A-12345", "start_date": "2026-12-01", "end_date": "2026-12-31", "owner_name": "optional", "note": "optional"}` |
+| DELETE | `/api/subscriptions/{id}` | remove a pass |
 | POST | `/api/alerts` | fire / flood sensor alert → funny Telegram message. JSON body: `{"type": "fire" \| "flood", "location": "optional", "details": "optional"}` |
 | GET | `/api/health` | health check |
 
@@ -100,7 +105,7 @@ curl -X POST http://localhost:8000/api/parking/check \
   -F "image=@garage.jpg"
 ```
 
-Returns the 4 slots plus what changed in this scan (`entered`, `still_parked`, `left`). Returns `502` if OpenAI cannot be reached, and nothing is saved in that case.
+Returns the 4 slots (each with a `blocker` description or `null`) plus what changed in this scan (`entered`, `still_parked`, `left`, `blocked`, `cleared`). Returns `502` if OpenAI cannot be reached, and nothing is saved in that case.
 
 ### `POST /api/alerts`
 

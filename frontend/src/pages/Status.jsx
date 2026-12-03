@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, fmtDuration, fmtMoney, fmtTime } from "../api.js";
+import { api, fmtDuration, fmtMoney, fmtTime, sessionType } from "../api.js";
 import SlotCard from "../components/SlotCard.jsx";
 
 const REFRESH_MS = 15000;
@@ -39,6 +39,12 @@ export default function Status() {
           <span>Free</span>
           <strong>{status ? status.free_count : "—"}</strong>
         </div>
+        {status?.blocked_count > 0 && (
+          <div className="stat stat-blocked">
+            <span>Blocked</span>
+            <strong>{status.blocked_count}</strong>
+          </div>
+        )}
         <div className="stat">
           <span>Last scan</span>
           <strong className="small">{status ? fmtTime(status.updated_at) : "—"}</strong>
@@ -84,7 +90,7 @@ export default function Status() {
               <td>{fmtTime(s.entered_at)}</td>
               <td>{s.status === "active" ? <em>still here</em> : fmtTime(s.exited_at)}</td>
               <td>{fmtDuration(s.duration_minutes)}</td>
-              <td>{s.is_parked ? "Parked" : "Stop"}</td>
+              <td>{sessionType(s)}</td>
               <td className="money">{fmtMoney(s.amount)}</td>
             </tr>
           ))}

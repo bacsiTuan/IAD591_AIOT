@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, fmtDuration, fmtMoney, fmtTime } from "../api.js";
+import { api, fmtDuration, fmtMoney, fmtTime, sessionType } from "../api.js";
 
 export default function History() {
   const { plate } = useParams();
@@ -127,7 +127,7 @@ export default function History() {
                     <td>{s.status === "active" ? <em>still here</em> : fmtTime(s.exited_at)}</td>
                     <td>{s.slot}</td>
                     <td>{fmtDuration(s.duration_minutes)}</td>
-                    <td>{s.is_parked ? "Parked" : "Stop"}</td>
+                    <td>{sessionType(s)}</td>
                     <td className="money">{fmtMoney(s.amount)}</td>
                   </tr>
                 ))}

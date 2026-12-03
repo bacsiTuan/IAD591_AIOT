@@ -3,6 +3,7 @@
 - Stay of PARK_THRESHOLD_MINUTES (5) minutes or less: a "stop", free.
 - Otherwise billed from arrival: $1 per full hour, plus for the leftover minutes
   $0.50 if under 30 min, $1.00 if 30 min or more.
+- A plate with a valid monthly subscription is never billed.
 """
 
 from datetime import datetime
@@ -19,8 +20,8 @@ def is_parked(minutes: int) -> bool:
     return minutes > PARK_THRESHOLD_MINUTES
 
 
-def calculate_fee(minutes: int) -> Decimal:
-    if not is_parked(minutes):
+def calculate_fee(minutes: int, *, subscribed: bool = False) -> Decimal:
+    if subscribed or not is_parked(minutes):
         return Decimal("0.00")
     hours, rem = divmod(minutes, 60)
     amount = Decimal(str(HOURLY_RATE)) * hours

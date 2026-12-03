@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import date, datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 
 class SlotReading(BaseModel):
@@ -8,12 +8,15 @@ class SlotReading(BaseModel):
     occupied: bool
     plate: str | None
     confidence: float
+    # Non-car object standing in the slot (chair, motorbike, ...), or None.
+    blocker: str | None = None
 
 
 class EnteredEvent(BaseModel):
     plate: str
     slot: int
     entered_at: datetime
+    subscribed: bool = False
 
 
 class StillParkedEvent(BaseModel):
@@ -22,6 +25,7 @@ class StillParkedEvent(BaseModel):
     entered_at: datetime
     elapsed_minutes: int
     is_parked: bool
+    subscribed: bool = False
     current_fee: float
 
 
@@ -32,13 +36,21 @@ class LeftEvent(BaseModel):
     exited_at: datetime
     duration_minutes: int
     is_parked: bool
+    subscribed: bool = False
     amount: float
+
+
+class BlockerEvent(BaseModel):
+    slot: int
+    blocker: str
 
 
 class ScanEvents(BaseModel):
     entered: list[EnteredEvent]
     still_parked: list[StillParkedEvent]
     left: list[LeftEvent]
+    blocked: list[BlockerEvent] = []
+    cleared: list[BlockerEvent] = []
 
 
 class CheckResponse(BaseModel):
@@ -57,6 +69,7 @@ class SessionOut(BaseModel):
     exited_at: datetime | None
     status: str
     is_parked: bool
+    subscribed: bool = False
     # For active sessions these are live values computed up to "now".
     duration_minutes: int
     amount: float
@@ -66,10 +79,12 @@ class SlotStatus(BaseModel):
     slot: int
     occupied: bool
     plate: str | None
+    blocker: str | None = None
     session_id: int | None = None
     entered_at: datetime | None = None
     elapsed_minutes: int | None = None
     is_parked: bool | None = None
+    subscribed: bool | None = None
     current_fee: float | None = None
 
 
@@ -77,6 +92,7 @@ class StatusResponse(BaseModel):
     updated_at: datetime | None
     server_time: datetime
     occupied_count: int
+    blocked_count: int = 0
     free_count: int
     slots: list[SlotStatus]
 
@@ -96,3 +112,29 @@ class CarHistory(BaseModel):
     total_minutes: int
     total_amount: float
     sessions: list[SessionOut]
+
+
+class SubscriptionIn(BaseModel):
+    plate: str = Field(min_length=1, max_length=32)
+    owner_name: str | None = Field(default=None, max_length=100)
+    start_date: date
+    end_date: date
+    note: str | None = Field(default=None, max_length=255)
+
+    @model_validator(mode="after")
+    def _check_dates(self):
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        return self
+
+
+class SubscriptionOut(BaseModel):
+    id: int
+    plate: str
+    owner_name: str | None
+    start_date: date
+    end_date: date
+    note: str | None
+    created_at: datetime
+    # "active" (covers today), "upcoming" or "expired"
+    state: str

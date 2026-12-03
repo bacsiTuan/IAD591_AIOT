@@ -49,14 +49,27 @@ HOW TO ANSWER
      dots. Do NOT use racing numbers, stickers, decals, brand names or other text painted on
      the car body. Never guess. Use null if no license plate is clearly readable.
    - confidence: 0 to 1, how sure you are about the plate text (0 when plate is null).
-3. notes: a short remark (e.g. "car in slot 2 has no readable plate"), otherwise "".
+   Only real cars go here. Motorbikes, scooters and bicycles are NOT cars: list them under
+   obstacles.
+3. obstacles: one entry per object inside a parking slot that is NOT a car and would stop a
+   car from parking there (an empty list if there are none). Examples: a motorbike, a scooter,
+   a bicycle, a chair, a box, a traffic cone, a sign, a bag, a person.
+   - description: what it is and its color, e.g. "red plastic chair".
+   - position: which wall/white lines it is between, like for cars.
+   - x_center: same scale as for cars (0.0 = inner left wall, 1.0 = inner right wall).
+   - slot: 1-{SLOT_COUNT}, the slot containing most of it.
+   Do NOT list: the cars, the white lines, the walls, the red carpet, the black structure
+   against the back wall, shadows, reflections, anything outside the garage box, or tiny
+   items (a coin, a scrap of paper) that would not stop a car from parking.
+4. notes: a short remark (e.g. "car in slot 2 has no readable plate"), otherwise "".
 
 Never put two cars in the same slot and never report the same plate twice.
 """
 
 USER_PROMPT = (
     "Find every car in the garage, say which white lines it stands between, and read its "
-    f"license plate. Slots 1-{SLOT_COUNT} are fixed positions from left to right."
+    f"license plate. Slots 1-{SLOT_COUNT} are fixed positions from left to right. "
+    "Also list any object in a slot that is not a car but would block a car from parking."
 )
 
 RESPONSE_SCHEMA = {
@@ -89,9 +102,23 @@ RESPONSE_SCHEMA = {
                     "additionalProperties": False,
                 },
             },
+            "obstacles": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "description": {"type": "string"},
+                        "position": {"type": "string"},
+                        "x_center": {"type": "number"},
+                        "slot": {"type": "integer"},
+                    },
+                    "required": ["description", "position", "x_center", "slot"],
+                    "additionalProperties": False,
+                },
+            },
             "notes": {"type": "string"},
         },
-        "required": ["layout", "cars", "notes"],
+        "required": ["layout", "cars", "obstacles", "notes"],
         "additionalProperties": False,
     },
 }
