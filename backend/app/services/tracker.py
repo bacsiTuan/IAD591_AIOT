@@ -6,6 +6,7 @@
                                        compute duration and bill
 - plate with a monthly subscription valid on the scan's date -> never billed
 - non-car object appears in a slot  -> "slot blocked" alert; when it is gone -> "slot clear"
+- car in a slot but plate unreadable -> "plate unreadable" alert (once, until the slot changes)
 """
 
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ class ScanResult:
     left: list[dict] = field(default_factory=list)
     blocked: list[dict] = field(default_factory=list)
     cleared: list[dict] = field(default_factory=list)
+    unreadable: list[dict] = field(default_factory=list)
     notifications: list[str] = field(default_factory=list)
 
 
@@ -77,6 +79,21 @@ def _cleared_message(slot: int, blocker: str, now: datetime) -> str:
     return f"✅ Slot {slot} is clear again (was: {blocker})\nTime: {now.strftime(TIME_FMT)}"
 
 
+def _unreadable_message(slot: int, now: datetime, note: str | None) -> str:
+    text = (
+        f"⚠️ Unreadable plate in slot {slot}\n"
+        "A car is parked but its license plate could not be read, so it is not being tracked.\n"
+        f"Time: {now.strftime(TIME_FMT)}"
+    )
+    if note:
+        text += f"\nNote: {note}"
+    return text + "\nPlease check the camera or the car's plate."
+
+
+def _is_unreadable(slot: dict) -> bool:
+    return bool(slot.get("occupied")) and not slot.get("plate")
+
+
 def process_scan(
     db: Session, slots: list[dict], raw: dict | None, now: datetime | None = None
 ) -> ScanResult:
@@ -85,7 +102,9 @@ def process_scan(
     now = (now or datetime.now()).replace(microsecond=0)
 
     previous = db.scalars(select(Snapshot).order_by(Snapshot.id.desc()).limit(1)).first()
-    prev_blockers = {s["slot"]: s.get("blocker") for s in (previous.slots if previous else [])}
+    prev_slots = previous.slots if previous else []
+    prev_blockers = {s["slot"]: s.get("blocker") for s in prev_slots}
+    prev_unreadable = {s["slot"] for s in prev_slots if _is_unreadable(s)}
 
     snapshot = Snapshot(captured_at=now, slots=slots, raw_model_output=raw)
     db.add(snapshot)
@@ -176,6 +195,13 @@ def process_scan(
         elif before and not blocker:
             result.cleared.append({"slot": s["slot"], "blocker": before})
             result.notifications.append(_cleared_message(s["slot"], before, now))
+
+    # Same idea: alert when a slot first shows a car without a readable plate.
+    note = ((raw or {}).get("notes") or "").strip() or None
+    for s in slots:
+        if _is_unreadable(s) and s["slot"] not in prev_unreadable:
+            result.unreadable.append({"slot": s["slot"]})
+            result.notifications.append(_unreadable_message(s["slot"], now, note))
 
     db.commit()
     return result

@@ -180,6 +180,24 @@ def test_unreadable_plate_gets_no_session(db):
     assert r.entered == []
     assert len(slots) == 4
     assert slots[2]["occupied"] is True and slots[0]["occupied"] is False
+    assert r.unreadable == [{"slot": 3}]
+    assert len(r.notifications) == 1
+    assert "Unreadable plate in slot 3" in r.notifications[0]
+    assert "Note: blurry" in r.notifications[0]
+
+
+def test_unreadable_plate_alert_sent_once_until_slot_changes(db):
+    r = run(db, 0, s2=None)
+    assert r.unreadable == [{"slot": 2}]
+
+    r = run(db, 1, s2=None)
+    assert r.unreadable == [] and r.notifications == []  # no repeat while it stays
+
+    r = run(db, 2, s2="BBB-222")  # plate now readable: normal entry, no unreadable alert
+    assert r.unreadable == [] and [e["plate"] for e in r.entered] == ["BBB-222"]
+
+    r = run(db, 3, s2=None)  # unreadable again -> alert again
+    assert r.unreadable == [{"slot": 2}]
 
 
 def test_lone_car_keeps_its_position_slot():

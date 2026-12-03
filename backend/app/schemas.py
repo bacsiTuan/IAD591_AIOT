@@ -45,12 +45,17 @@ class BlockerEvent(BaseModel):
     blocker: str
 
 
+class UnreadableEvent(BaseModel):
+    slot: int
+
+
 class ScanEvents(BaseModel):
     entered: list[EnteredEvent]
     still_parked: list[StillParkedEvent]
     left: list[LeftEvent]
     blocked: list[BlockerEvent] = []
     cleared: list[BlockerEvent] = []
+    unreadable: list[UnreadableEvent] = []
 
 
 class CheckResponse(BaseModel):

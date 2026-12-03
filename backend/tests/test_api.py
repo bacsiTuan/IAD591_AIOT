@@ -34,7 +34,9 @@ def test_check_then_dashboard(db, monkeypatch):
         body = r.json()
         assert body["events"]["entered"][0]["plate"] == "30A-12345"
         assert len(body["slots"]) == 4
-        assert len(sent) == 1
+        assert body["events"]["unreadable"] == [{"slot": 3}]
+        assert len(sent) == 2  # car entered + unreadable plate in slot 3
+        assert "Unreadable plate in slot 3" in sent[1]
 
         status = client.get("/api/parking/status").json()
         assert status["occupied_count"] == 2  # slot 1 known + slot 3 unreadable
