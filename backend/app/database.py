@@ -28,6 +28,7 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 # changes an existing one, so these are added by hand: (table, column, SQL type + default).
 _ADDED_COLUMNS = [
     ("parking_sessions", "subscribed", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("parking_sessions", "released_manually", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 

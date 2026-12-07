@@ -210,3 +210,8 @@ tr.selected { background: #e0ecff; }
   .garage { grid-template-columns: repeat(2, 1fr); }
   .history { grid-template-columns: 1fr; }
 }
+
+/* Manual slot release */
+.slot .release-btn { margin-top: auto; align-self: stretch; }
+.slot .release-btn:disabled { opacity: 0.6; cursor: default; }
+.manual-tag { color: var(--muted); font-size: 12px; }

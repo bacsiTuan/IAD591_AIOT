@@ -15,7 +15,14 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import STATUS_ACTIVE, STATUS_COMPLETED, ParkingSession, Snapshot, Subscription
+from app.models import (
+    STATUS_ACTIVE,
+    STATUS_COMPLETED,
+    ParkingSession,
+    SlotRelease,
+    Snapshot,
+    Subscription,
+)
 from app.services.billing import calculate_fee, format_duration, is_parked, minutes_between
 from app.services.subscriptions import active_subscriptions
 
@@ -48,7 +55,58 @@ def _enter_message(s: ParkingSession, sub: Subscription | None) -> str:
     return text
 
 
-def _leave_message(s: ParkingSession) -> str:
+def close_session(session: ParkingSession, now: datetime, subscribed: bool) -> dict:
+    """Ends a session at `now` and bills it. Used by scans and by manual releases."""
+    session.exited_at = now
+    minutes = minutes_between(session.entered_at, now)
+    session.duration_minutes = minutes
+    session.is_parked = is_parked(minutes)
+    session.subscribed = subscribed
+    session.amount = calculate_fee(minutes, subscribed=subscribed)
+    session.status = STATUS_COMPLETED
+    return {
+        "plate": session.plate,
+        "slot": session.slot,
+        "entered_at": session.entered_at,
+        "exited_at": session.exited_at,
+        "duration_minutes": minutes,
+        "is_parked": session.is_parked,
+        "subscribed": session.subscribed,
+        "released_manually": bool(session.released_manually),
+        "amount": float(session.amount),
+    }
+
+
+def apply_releases(db: Session, slots: list[dict], now: datetime) -> list[dict]:
+    """Hides from a scan what an operator released by hand (see models.SlotRelease).
+
+    In the released slot, the released car (same plate, or a car whose plate can't be read)
+    and the released object are treated as not there. Anything new is kept. A release ends
+    on the first scan where nothing it covers is seen in its slot.
+    """
+    releases = db.scalars(select(SlotRelease).where(SlotRelease.active.is_(True))).all()
+    if not releases:
+        return slots
+    out = [dict(s) for s in slots]
+    by_slot = {s["slot"]: s for s in out}
+    for rel in releases:
+        reading = by_slot.get(rel.slot)
+        hidden = False
+        if reading is not None:
+            plate = reading.get("plate")
+            if reading.get("occupied") and rel.had_car and (plate is None or plate == rel.plate):
+                reading.update(occupied=False, plate=None, confidence=0.0)
+                hidden = True
+            if reading.get("blocker") and rel.blocker:
+                reading["blocker"] = None
+                hidden = True
+        if not hidden:
+            rel.active = False
+            rel.ended_at = now
+    return out
+
+
+def _leave_message(s: ParkingSession, reason: str | None = None) -> str:
     minutes = s.duration_minutes or 0
     if s.subscribed:
         bill = f"Duration: {format_duration(minutes)}\n🎫 Monthly pass — no charge"
@@ -56,7 +114,7 @@ def _leave_message(s: ParkingSession) -> str:
         bill = f"Duration: {format_duration(minutes)}\nBill: ${s.amount:.2f}"
     else:
         bill = f"Short stop ({format_duration(minutes)}) — no charge"
-    return (
+    text = (
         "🏁 Car left\n"
         f"Plate: {s.plate}\n"
         f"Slot: {s.slot}\n"
@@ -64,6 +122,11 @@ def _leave_message(s: ParkingSession) -> str:
         f"Out: {s.exited_at.strftime(TIME_FMT)}\n"
         f"{bill}"
     )
+    if s.released_manually:
+        text += "\n🛠 Ended manually by an operator"
+        if reason:
+            text += f"\nReason: {reason}"
+    return text
 
 
 def _blocked_message(slot: int, blocker: str, now: datetime) -> str:
@@ -100,6 +163,8 @@ def process_scan(
     """Persists the snapshot and updates sessions. Commits on success.
     Telegram messages are returned (not sent) so the caller sends them after commit."""
     now = (now or datetime.now()).replace(microsecond=0)
+    # Hide what an operator released by hand; raw_model_output keeps what the camera saw.
+    slots = apply_releases(db, slots, now)
 
     previous = db.scalars(select(Snapshot).order_by(Snapshot.id.desc()).limit(1)).first()
     prev_slots = previous.slots if previous else []
@@ -165,25 +230,7 @@ def process_scan(
         if plate in current:
             continue
         # Exit time = current system time of the scan that no longer sees the car.
-        session.exited_at = now
-        minutes = minutes_between(session.entered_at, session.exited_at)
-        session.duration_minutes = minutes
-        session.is_parked = is_parked(minutes)
-        session.subscribed = plate in subs
-        session.amount = calculate_fee(minutes, subscribed=session.subscribed)
-        session.status = STATUS_COMPLETED
-        result.left.append(
-            {
-                "plate": plate,
-                "slot": session.slot,
-                "entered_at": session.entered_at,
-                "exited_at": session.exited_at,
-                "duration_minutes": minutes,
-                "is_parked": session.is_parked,
-                "subscribed": session.subscribed,
-                "amount": float(session.amount),
-            }
-        )
+        result.left.append(close_session(session, now, subscribed=plate in subs))
         result.notifications.append(_leave_message(session))
 
     # Alert only when a slot changes state, so a chair left for an hour is reported once.

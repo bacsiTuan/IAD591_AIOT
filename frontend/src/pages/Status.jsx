@@ -22,6 +22,40 @@ export default function Status() {
     }
   }, []);
 
+  const [busySlot, setBusySlot] = useState(null);
+  const [notice, setNotice] = useState("");
+
+  const release = useCallback(
+    async (slot) => {
+      const what = slot.plate
+        ? `end ${slot.plate}'s parking session now (bill: ${
+            slot.subscribed ? "monthly pass, no charge" : fmtMoney(slot.current_fee)
+          })`
+        : slot.occupied
+          ? "clear the car with an unreadable plate"
+          : `clear "${slot.blocker}"`;
+      const reason = window.prompt(
+        `Release slot ${slot.slot}?\n\nThis will ${what} and mark the slot available. ` +
+          "Telegram gets the \"car left\" and \"slot available\" messages.\n\nReason (optional):",
+        ""
+      );
+      if (reason === null) return; // cancelled
+      setBusySlot(slot.slot);
+      setNotice("");
+      try {
+        const r = await api.releaseSlot(slot.slot, reason.trim());
+        const bills = r.left.map((c) => `${c.plate} billed ${fmtMoney(c.amount)}`).join(", ");
+        setNotice(`Slot ${r.slot} released${bills ? ` — ${bills}` : ""}.`);
+        await load();
+      } catch (e) {
+        setError(`Could not release slot ${slot.slot} (${e.message})`);
+      } finally {
+        setBusySlot(null);
+      }
+    },
+    [load]
+  );
+
   useEffect(() => {
     load();
     const id = setInterval(load, REFRESH_MS);
@@ -53,10 +87,16 @@ export default function Status() {
       </div>
 
       {error && <div className="error">{error}</div>}
+      {notice && <div className="notice">{notice}</div>}
 
       <div className="garage">
         {(status?.slots ?? EMPTY_SLOTS).map((slot) => (
-          <SlotCard key={slot.slot} slot={slot} />
+          <SlotCard
+            key={slot.slot}
+            slot={slot}
+            onRelease={status ? release : undefined}
+            busy={busySlot === slot.slot}
+          />
         ))}
       </div>
 
@@ -88,7 +128,10 @@ export default function Status() {
               </td>
               <td>{s.slot}</td>
               <td>{fmtTime(s.entered_at)}</td>
-              <td>{s.status === "active" ? <em>still here</em> : fmtTime(s.exited_at)}</td>
+              <td>
+                {s.status === "active" ? <em>still here</em> : fmtTime(s.exited_at)}
+                {s.released_manually && <span className="manual-tag"> (manual)</span>}
+              </td>
               <td>{fmtDuration(s.duration_minutes)}</td>
               <td>{sessionType(s)}</td>
               <td className="money">{fmtMoney(s.amount)}</td>

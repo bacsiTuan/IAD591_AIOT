@@ -86,6 +86,7 @@ If the dashboard runs on a different address, add it to `CORS_ORIGINS` in `backe
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/api/parking/check` | multipart field `image`: analyze, store, diff, notify |
+| POST | `/api/parking/slots/{slot}/release` | make a slot available by hand: ends the car's session (billed now), clears an object or unreadable car, notifies Telegram. Optional JSON body: `{"reason": "..."}` |
 | GET | `/api/parking/status` | 4 slots with plate, time in, elapsed, parked/stop, fee so far |
 | GET | `/api/sessions?limit=50` | latest sessions (all cars) |
 | GET | `/api/cars?q=` | every car: visits, total time, total bill |
@@ -106,6 +107,22 @@ curl -X POST http://localhost:8000/api/parking/check \
 ```
 
 Returns the 4 slots (each with a `blocker` description or `null`) plus what changed in this scan (`entered`, `still_parked`, `left`, `blocked`, `cleared`). Returns `502` if OpenAI cannot be reached, and nothing is saved in that case.
+
+### `POST /api/parking/slots/{slot}/release`
+
+Makes slot 1–4 available by hand. The dashboard calls this from the **Release slot** button on each slot that is not free.
+
+```bash
+curl -X POST http://localhost:8000/api/parking/slots/2/release \
+  -H "Content-Type: application/json" \
+  -d '{"reason": "Car towed"}'
+```
+
+- The car's open session is closed now and billed with the normal rules. It is marked **manual**, and the history shows it as "(manual)".
+- An object (e.g. a chair) or a car with an unreadable plate in that slot is cleared too.
+- Telegram gets "🏁 Car left" (with the bill, the "ended manually" note and the reason) when there was a car, and "✅ Slot N is available again".
+- **If the car or object is still physically there**, the next scans ignore it and send no new "entered" or "blocked" alert. This lasts until the slot is seen empty or a different car parks there. After that, tracking is normal again.
+- Returns `409` if the slot is already free and `422` for a slot number outside 1–4.
 
 ### `POST /api/alerts`
 

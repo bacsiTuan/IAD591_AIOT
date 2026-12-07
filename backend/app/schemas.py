@@ -37,6 +37,7 @@ class LeftEvent(BaseModel):
     duration_minutes: int
     is_parked: bool
     subscribed: bool = False
+    released_manually: bool = False
     amount: float
 
 
@@ -75,6 +76,7 @@ class SessionOut(BaseModel):
     status: str
     is_parked: bool
     subscribed: bool = False
+    released_manually: bool = False
     # For active sessions these are live values computed up to "now".
     duration_minutes: int
     amount: float
@@ -143,3 +145,17 @@ class SubscriptionOut(BaseModel):
     created_at: datetime
     # "active" (covers today), "upcoming" or "expired"
     state: str
+
+
+class ReleaseRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=255)
+
+
+class ReleaseResponse(BaseModel):
+    slot: int
+    released_at: datetime
+    reason: str | None
+    # Sessions closed by this release (normally one), billed like a normal exit.
+    left: list[LeftEvent]
+    cleared_blocker: str | None
+    cleared_unreadable: bool

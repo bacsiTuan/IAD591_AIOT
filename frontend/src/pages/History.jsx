@@ -124,7 +124,10 @@ export default function History() {
                 {history.sessions.map((s) => (
                   <tr key={s.id}>
                     <td>{fmtTime(s.entered_at)}</td>
-                    <td>{s.status === "active" ? <em>still here</em> : fmtTime(s.exited_at)}</td>
+                    <td>
+                      {s.status === "active" ? <em>still here</em> : fmtTime(s.exited_at)}
+                      {s.released_manually && <span className="manual-tag"> (manual)</span>}
+                    </td>
                     <td>{s.slot}</td>
                     <td>{fmtDuration(s.duration_minutes)}</td>
                     <td>{sessionType(s)}</td>

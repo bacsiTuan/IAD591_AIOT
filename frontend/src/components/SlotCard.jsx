@@ -5,7 +5,16 @@ function BlockerNote({ blocker }) {
   return blocker ? <div className="blocker-note">🚧 {blocker}</div> : null;
 }
 
-export default function SlotCard({ slot }) {
+function ReleaseButton({ slot, onRelease, busy }) {
+  if (!onRelease) return null;
+  return (
+    <button className="danger release-btn" disabled={busy} onClick={() => onRelease(slot)}>
+      {busy ? "Releasing…" : "Release slot"}
+    </button>
+  );
+}
+
+export default function SlotCard({ slot, onRelease, busy = false }) {
   if (!slot.occupied && slot.blocker) {
     return (
       <div className="slot slot-blocked">
@@ -13,6 +22,7 @@ export default function SlotCard({ slot }) {
         <div className="car">🚧</div>
         <span className="badge badge-blocked">BLOCKED</span>
         <div className="blocker-text">{slot.blocker}</div>
+        <ReleaseButton slot={slot} onRelease={onRelease} busy={busy} />
       </div>
     );
   }
@@ -33,6 +43,7 @@ export default function SlotCard({ slot }) {
         <div className="car">🚗</div>
         <div className="plate plate-unknown">Plate unreadable</div>
         <BlockerNote blocker={slot.blocker} />
+        <ReleaseButton slot={slot} onRelease={onRelease} busy={busy} />
       </div>
     );
   }
@@ -55,6 +66,7 @@ export default function SlotCard({ slot }) {
         <dd className="money">{slot.subscribed ? "Monthly pass" : fmtMoney(slot.current_fee)}</dd>
       </dl>
       <BlockerNote blocker={slot.blocker} />
+      <ReleaseButton slot={slot} onRelease={onRelease} busy={busy} />
     </div>
   );
 }

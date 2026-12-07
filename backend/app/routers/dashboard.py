@@ -11,6 +11,7 @@ from app.database import get_db
 from app.models import STATUS_ACTIVE, ParkingSession, Snapshot
 from app.schemas import CarHistory, CarSummary, SessionOut, SlotStatus, StatusResponse
 from app.services.billing import calculate_fee, is_parked, minutes_between
+from app.services.release import MANUAL_SOURCE
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
@@ -34,9 +35,19 @@ def _session_out(s: ParkingSession, now: datetime) -> SessionOut:
         status=s.status,
         is_parked=parked,
         subscribed=s.subscribed,
+        released_manually=bool(s.released_manually),
         duration_minutes=minutes,
         amount=amount,
     )
+
+
+def _last_scan_time(db: Session) -> datetime | None:
+    """Time of the latest camera scan; manual-release snapshots don't count as scans."""
+    recent = db.scalars(select(Snapshot).order_by(Snapshot.id.desc()).limit(20)).all()
+    for snap in recent:
+        if (snap.raw_model_output or {}).get("source") != MANUAL_SOURCE:
+            return snap.captured_at
+    return None
 
 
 @router.get("/health")
@@ -86,7 +97,7 @@ def parking_status(db: Session = Depends(get_db)):
     occupied = sum(1 for s in slots if s.occupied)
     blocked = sum(1 for s in slots if s.blocker and not s.occupied)
     return StatusResponse(
-        updated_at=latest.captured_at if latest else None,
+        updated_at=_last_scan_time(db),
         server_time=now,
         occupied_count=occupied,
         blocked_count=blocked,

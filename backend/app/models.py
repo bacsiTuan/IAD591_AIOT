@@ -41,6 +41,8 @@ class ParkingSession(Base):
     amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     # True when the plate had a valid monthly subscription at the last scan; such stays are free.
     subscribed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # True when an operator ended the session from the dashboard / API instead of a scan.
+    released_manually: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     first_snapshot_id: Mapped[int | None] = mapped_column(
         ForeignKey("snapshots.id"), nullable=True
     )
@@ -63,3 +65,25 @@ class Subscription(Base):
     end_date: Mapped[date] = mapped_column(Date)
     note: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class SlotRelease(Base):
+    """A slot an operator made available by hand.
+
+    While `active`, scans ignore what was in the slot at release time (the same plate, an
+    unreadable car, an object), so a car that is still physically there is not re-entered a
+    minute later. The release ends on the first scan where none of that is seen any more.
+    """
+
+    __tablename__ = "slot_releases"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    slot: Mapped[int] = mapped_column(Integer, index=True)
+    plate: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    had_car: Mapped[bool] = mapped_column(Boolean, default=False)
+    blocker: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    session_id: Mapped[int | None] = mapped_column(ForeignKey("parking_sessions.id"), nullable=True)
+    released_at: Mapped[datetime] = mapped_column(DateTime)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

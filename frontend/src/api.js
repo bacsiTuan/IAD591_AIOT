@@ -37,6 +37,8 @@ export const api = {
   subscriptions: (q = "") => get(`/api/subscriptions${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   addSubscription: (data) => send("POST", "/api/subscriptions", data),
   deleteSubscription: (id) => send("DELETE", `/api/subscriptions/${id}`),
+  releaseSlot: (slot, reason) =>
+    send("POST", `/api/parking/slots/${slot}/release`, reason ? { reason } : undefined),
 };
 
 export function sessionType(s) {

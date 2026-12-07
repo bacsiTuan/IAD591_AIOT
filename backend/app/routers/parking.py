@@ -1,13 +1,14 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Path, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from app.config import MAX_IMAGE_BYTES
+from app.config import MAX_IMAGE_BYTES, SLOT_COUNT
 from app.database import SessionLocal
-from app.schemas import CheckResponse
+from app.schemas import CheckResponse, ReleaseRequest, ReleaseResponse
 from app.services import telegram
+from app.services.release import ReleaseResult, SlotAlreadyFree, release_slot
 from app.services.tracker import ScanResult, process_scan
 from app.services.vision import VisionError, analyze_image
 
@@ -57,4 +58,36 @@ async def check_parking_slot(image: UploadFile = File(..., description="Photo of
             "cleared": result.cleared,
             "unreadable": result.unreadable,
         },
+    )
+
+
+def _release(slot: int, reason: str | None) -> ReleaseResult:
+    with SessionLocal() as db:
+        return release_slot(db, slot, reason)
+
+
+@router.post("/slots/{slot}/release", response_model=ReleaseResponse)
+async def release_parking_slot(
+    slot: int = Path(..., ge=1, le=SLOT_COUNT, description="Slot number, 1 = leftmost"),
+    body: ReleaseRequest | None = None,
+):
+    """Manually make a slot available: ends the car's session (billed now), clears an object
+    or an unreadable car, and sends the "car left" + "slot available" Telegram messages."""
+    reason = body.reason if body else None
+    try:
+        # Same lock as scans, so a release never interleaves with a scan being processed.
+        async with _scan_lock:
+            result = await run_in_threadpool(_release, slot, reason)
+    except SlotAlreadyFree as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+    await telegram.send_many(result.notifications)
+
+    return ReleaseResponse(
+        slot=result.slot,
+        released_at=result.released_at,
+        reason=result.reason,
+        left=result.left,
+        cleared_blocker=result.cleared_blocker,
+        cleared_unreadable=result.cleared_unreadable,
     )
