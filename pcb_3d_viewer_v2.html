@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .ctrl-btn {
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .ctrl-btn[data-active="true"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .ctrl-btn[data-active="false"] {
+      background-color: transparent;
+      color: var(--muted-foreground);
+      border-color: var(--border);
+    }
+    .ctrl-btn[data-active="false"]:hover {
+      color: var(--foreground);
+      background-color: var(--card);
+    }
+    #pcb3d {
+      touch-action: none;
+      cursor: grab;
+      display: block;
+    }
+    #pcb3d:active {
+      cursor: grabbing;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
+  <div class="py-1 space-y-1.5 min-w-0">
+    <!-- Single compact control row -->
+    <div class="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-[var(--card-border)]">
+      <div class="flex items-center gap-1 overflow-x-auto whitespace-nowrap">
+        <button class="ctrl-btn px-2 py-1 rounded-md border text-xs font-medium cursor-pointer" data-active="true" id="btn-iso" onclick="setPreset('iso')">Góc 3D v2</button>
+        <button class="ctrl-btn px-2 py-1 rounded-md border text-xs font-medium cursor-pointer" data-active="false" id="btn-pwr" onclick="setPreset('pwr')">Soi khu Nguồn &amp; Diode</button>
+        <button class="ctrl-btn px-2 py-1 rounded-md border text-xs font-medium cursor-pointer" data-active="false" id="btn-bot" onclick="setPreset('bot')">Lật mặt đồng</button>
+        <button class="ctrl-btn px-2 py-1 rounded-md border text-xs font-medium cursor-pointer" data-active="false" id="btn-lift" onclick="toggleLift()">Nhấc ESP32</button>
+        <button class="ctrl-btn px-2 py-1 rounded-md border text-xs font-medium cursor-pointer" data-active="false" id="btn-spin" onclick="toggleSpin()">Tự xoay</button>
+      </div>
+      <div class="flex items-center gap-1 whitespace-nowrap">
+        <button class="ctrl-btn px-2 py-0.5 rounded-md border text-xs font-bold cursor-pointer" data-active="false" onclick="zoomBy(1.18)" title="Phóng to">+</button>
+        <button class="ctrl-btn px-2 py-0.5 rounded-md border text-xs font-bold cursor-pointer" data-active="false" onclick="zoomBy(0.85)" title="Thu nhỏ">−</button>
+        <span id="angle-readout" class="text-xs font-mono text-[var(--muted-foreground)] pl-1">Yaw 36° · Pitch 52°</span>
+      </div>
+    </div>
+
+    <!-- 3D Canvas Viewport -->
+    <div class="w-full relative rounded-lg overflow-hidden border border-[var(--card-border)]">
+      <canvas id="pcb3d" class="w-full" style="height: 368px;"></canvas>
+      <div id="side-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-semibold bg-slate-900/80 border border-slate-600 text-slate-100">
+        Mặt trên v2 (Domino mép trái + Diode 1N5822 + MQ-2/DS18B20/Ngập)
+      </div>
+    </div>
+
+    <!-- Bottom hint -->
+    <div class="text-xs text-[var(--muted-foreground)] flex flex-wrap items-center justify-between gap-2">
+      <span>Bấm <strong>Soi khu Nguồn &amp; Diode</strong> để nhìn cận cảnh Domino mép trái, tụ 1000µF cách 12mm và chiều vạch bạc 1N5822.</span>
+      <span class="font-mono">90 × 72 mm · v2</span>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // EXACT 1:1 MILLIMETER PCB v2 DATA (90mm x 72mm, centered at X=45, Y=36)
+    // =========================================================================
+    const BW = 90, BH = 72, BT = 1.6;
+    const toX = px => px - BW / 2;
+    const toY = py => py - BH / 2;
+    const espX = i => 24.0 + i * 2.54;
+    const shfX = i => 31.62 + i * 2.54;
+
+    const TRACES_MM = [
+      { pts: [[5.5,38],[17.5,38]], w: 1.5, net: '5V' },
+      { pts: [[7.5,38],[7.5,30],[3.8,30],[3.8,8.2],[8.2,3.8],[24,3.8],[24,7.5]], w: 1.5, net: '5V' },
+      { pts: [[7.5,27.46],[15,27.46]], w: 1.5, net: '5V' },
+      { pts: [[15,13.46],[20.5,13.46],[20.5,15],[24,15]], w: 1.5, net: '5V' },
+      { pts: [[11.5,49],[11.5,68.6],[78.04,68.6],[78.04,62.5]], w: 1.5, net: '5V' },
+      { pts: [[36.7,68.6],[36.7,56.66]], w: 1.4, net: '5V' },
+      { pts: [[5.5,43.08],[24,43.08],[24,40.4]], w: 1.5, net: 'GND' },
+      { pts: [[21.46,20],[21.46,43.08]], w: 1.3, net: 'GND' },
+      { pts: [[24,40.4],[24,36.6],[75.5,36.6],[75.5,65.5],[39.24,65.5],[39.24,56.66]], w: 1.5, net: 'GND' },
+      { pts: [[52.54,65.5],[52.54,62.5]], w: 1.2, net: 'GND' },
+      { pts: [[62.54,65.5],[62.54,62.5]], w: 1.2, net: 'GND' },
+      { pts: [[71.5,65.5],[71.5,61.5]], w: 1.2, net: 'GND' },
+      { pts: [[72.26,15],[72.26,26],[36.7,26],[36.7,32.5]], w: 1.0, net: '3V3' },
+      { pts: [[57.5,26],[57.5,32.5]], w: 1.0, net: '3V3' },
+      { pts: [[55.08,62.5],[55.08,56.5],[60,56.5],[60,62.5]], w: 1.0, net: '3V3' },
+      { pts: [[26.54,15],[26.54,7.5]], w: 0.9, net: 'SIG' },
+      { pts: [[31.62,40.4],[31.62,46.5]], w: 0.9, net: 'I2C' },
+      { pts: [[34.16,40.4],[34.16,46.5]], w: 0.9, net: 'I2C' },
+      { pts: [[31.62,56.66],[31.62,62.5]], w: 0.9, net: 'I2C' },
+      { pts: [[34.16,56.66],[34.16,62.5]], w: 0.9, net: 'I2C' },
+      { pts: [[59.56,40.4],[59.56,45.5],[50,45.5],[50,62.5]], w: 0.9, net: 'SIG' },
+      { pts: [[62.1,40.4],[62.1,48.5],[65.08,48.5],[65.08,62.5]], w: 0.9, net: 'SIG' },
+      { pts: [[67.18,40.4],[67.18,45],[71.5,45],[71.5,54.5]], w: 0.9, net: 'SIG' },
+      { pts: [[80.58,62.5],[80.58,51.5]], w: 0.9, net: 'SIG' }
+    ];
+
+    const PADS_MM = [];
+    for (let i = 0; i < 20; i++) { PADS_MM.push([espX(i), 15, 2.0]); PADS_MM.push([espX(i), 40.4, 2.0]); }
+    [21.46, 24, 26.54].forEach(x => PADS_MM.push([x, 7.5, 2.1]));
+    PADS_MM.push([5.5, 38, 3.2], [5.5, 43.08, 3.2], [17.5, 38, 2.7], [17.5, 43.08, 2.7], [7.5, 30, 2.2], [7.5, 27.46, 2.2], [15, 27.46, 3.0], [15, 13.46, 3.0]);
+    for (let i = 0; i < 6; i++) { PADS_MM.push([shfX(i), 46.5, 2.0]); PADS_MM.push([shfX(i), 56.66, 2.0]); }
+    for (let i = 0; i < 4; i++) PADS_MM.push([shfX(i), 62.5, 2.0]);
+    [50, 52.54, 55.08, 60, 62.54, 65.08, 75.5, 78.04, 80.58].forEach(x => PADS_MM.push([x, 62.5, 2.0]));
+    PADS_MM.push([50, 56.5, 2.1], [57.5, 56.5, 2.1], [80.58, 51.5, 2.1], [71.5, 51.5, 2.1], [71.5, 54.5, 2.1], [71.5, 61.5, 2.1]);
+    PADS_MM.push([11.5, 38, 2.4], [11.5, 49, 2.4], [21.46, 20, 2.2], [36.7, 32.5, 2.2], [57.5, 32.5, 2.2]);
+
+    const HOLES_MM = [[3.2, 3.2], [86.8, 3.2], [3.2, 68.8], [86.8, 68.8]];
+
+    const canvas = document.getElementById('pcb3d');
+    const ctx = canvas.getContext('2d');
+
+    let yaw = 0.62, pitch = 0.90;
+    let targetYaw = yaw, targetPitch = pitch;
+    let zoom = 5.1, targetZoom = 5.1;
+    let panX = 0, panY = 0, targetPanX = 0, targetPanY = 0;
+    let espLift = 0, targetLift = 0;
+    let autoSpin = false, dragging = false, lastX = 0, lastY = 0;
+
+    function norm3(v) { const m = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0]/m, v[1]/m, v[2]/m]; }
+    const LIGHT = norm3([-0.38, -0.55, 0.75]);
+
+    function shadeHex(hex, factor) {
+      const n = parseInt(hex.slice(1), 16);
+      const r = Math.min(255, Math.max(0, Math.round(((n >> 16) & 255) * factor)));
+      const g = Math.min(255, Math.max(0, Math.round(((n >> 8) & 255) * factor)));
+      const b = Math.min(255, Math.max(0, Math.round((n & 255) * factor)));
+      return `rgb(${r},${g},${b})`;
+    }
+
+    let cyaw, syaw, cpitch, spitch, cxMid, cyMid;
+    const CAM_D = 300;
+    function updateTrig() { cyaw = Math.cos(yaw); syaw = Math.sin(yaw); cpitch = Math.cos(pitch); spitch = Math.sin(pitch); }
+    function toCam(x, y, z) {
+      const x1 = x * cyaw - y * syaw;
+      const y1 = x * syaw + y * cyaw;
+      return [x1, y1 * cpitch - z * spitch, y1 * spitch + z * cpitch];
+    }
+    function projectCam(c) {
+      const s = (zoom * CAM_D) / Math.max(40, CAM_D - c[2]);
+      return [cxMid + panX + c[0] * s, cyMid + panY + c[1] * s, c[2], s];
+    }
+    function proj(x, y, z) { return projectCam(toCam(x, y, z)); }
+
+    function pushPoly(list, pts3, baseColor, strokeColor = null, strokeW = 0.6, zBias = 0) {
+      const camPts = pts3.map(p => toCam(p[0], p[1], p[2]));
+      const a = camPts[0], b = camPts[1], c = camPts[2];
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      if (nz <= 0) return;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      const dot = Math.max(0, (nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) / nl);
+      const lum = 0.50 + 0.56 * dot;
+      let zAvg = 0;
+      const scr = camPts.map(cp => { zAvg += cp[2]; return projectCam(cp); });
+      list.push({ type: 'poly', z: zAvg / camPts.length + zBias, scr, fill: shadeHex(baseColor, lum), stroke: strokeColor, strokeW });
+    }
+
+    function addBox(list, x0, y0, z0, x1, y1, z1, colTop, colSide = null, colBot = null, stroke = null, zBias = 0) {
+      const cs = colSide || colTop, cb = colBot || cs;
+      pushPoly(list, [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]], colTop, stroke, 0.5, zBias);
+      pushPoly(list, [[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[x1,y0,z0]], cb, stroke, 0.5, zBias);
+      pushPoly(list, [[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0]], cs, stroke, 0.5, zBias);
+      pushPoly(list, [[x1,y0,z1],[x0,y0,z1],[x0,y0,z0],[x1,y0,z0]], cs, stroke, 0.5, zBias);
+      pushPoly(list, [[x1,y1,z1],[x1,y0,z1],[x1,y0,z0],[x1,y1,z0]], cs, stroke, 0.5, zBias);
+      pushPoly(list, [[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[x0,y0,z0]], cs, stroke, 0.5, zBias);
+    }
+
+    function addCylinder(list, cx, cy, z0, z1, r, segs, colSide, colTop, stripeCenterDeg = null, stripeHalfW = 28, stripeCol = '#f1f5f9') {
+      const topRing = [], botRing = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        topRing.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, z1]);
+        botRing.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, z0]);
+      }
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs;
+        let col = colSide;
+        if (stripeCenterDeg !== null) {
+          const deg = ((i + 0.5) / segs) * 360;
+          let diff = Math.abs(deg - stripeCenterDeg) % 360;
+          if (diff > 180) diff = 360 - diff;
+          if (diff <= stripeHalfW) col = stripeCol;
+        }
+        pushPoly(list, [topRing[j], topRing[i], botRing[i], botRing[j]], col, null, 0);
+      }
+      pushPoly(list, topRing, colTop, '#475569', 0.45);
+      pushPoly(list, [...botRing].reverse(), colSide, null, 0);
+    }
+
+    function addAxialCyl(list, x0, y0, x1, y1, zc, r, slices, segs = 10) {
+      const dx = x1 - x0, dy = y1 - y0;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len;
+      for (const [t0, t1, col] of slices) {
+        const ax = x0 + dx * t0, ay = y0 + dy * t0;
+        const bx = x0 + dx * t1, by = y0 + dy * t1;
+        const r0 = [], r1 = [];
+        for (let i = 0; i < segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          const ca = Math.cos(a) * r, sa = Math.sin(a) * r;
+          r0.push([ax + nx * ca, ay + ny * ca, zc + sa]);
+          r1.push([bx + nx * ca, by + ny * ca, zc + sa]);
+        }
+        for (let i = 0; i < segs; i++) {
+          const j = (i + 1) % segs;
+          pushPoly(list, [r0[j], r1[j], r1[i], r0[i]], col);
+        }
+        if (t0 === 0) pushPoly(list, [...r0].reverse(), col);
+        if (t1 === 1) pushPoly(list, r1, col);
+      }
+    }
+
+    function addResistor3D(list, x0, y0, x1, y1, zc, r, bands) {
+      addAxialCyl(list, x0, y0, x1, y1, zc, r, [
+        [0.00, 0.14, '#e6cfa8'], [0.14, 0.25, bands[0]], [0.25, 0.34, '#e6cfa8'],
+        [0.34, 0.45, bands[1]], [0.45, 0.54, '#e6cfa8'], [0.54, 0.65, bands[2]],
+        [0.65, 0.78, '#e6cfa8'], [0.78, 0.88, bands[3]], [0.88, 1.00, '#e6cfa8']
+      ], 8);
+    }
+
+    function addWire3D(list, pts3, color, widthMm, zBias = 0.3) {
+      const camPts = pts3.map(p => toCam(p[0], p[1], p[2]));
+      let zAvg = 0;
+      const scr = camPts.map(cp => { zAvg += cp[2]; return projectCam(cp); });
+      list.push({ type: 'wire', z: zAvg / camPts.length + zBias, scr, color, width: Math.max(1.2, widthMm * scr[0][3]) });
+    }
+
+    function addLabel3D(list, x, y, z, text, color, sizePx = 12, zBias = 1.8) {
+      const cp = toCam(x, y, z);
+      const sp = projectCam(cp);
+      list.push({ type: 'label', z: cp[2] + zBias, x: sp[0], y: sp[1], text, color, sizePx });
+    }
+
+    function drawList(list) {
+      list.sort((a, b) => a.z - b.z);
+      for (const item of list) {
+        if (item.type === 'poly') {
+          ctx.beginPath();
+          ctx.moveTo(item.scr[0][0], item.scr[0][1]);
+          for (let i = 1; i < item.scr.length; i++) ctx.lineTo(item.scr[i][0], item.scr[i][1]);
+          ctx.closePath();
+          ctx.fillStyle = item.fill;
+          ctx.fill();
+          if (item.stroke) { ctx.strokeStyle = item.stroke; ctx.lineWidth = item.strokeW; ctx.stroke(); }
+        } else if (item.type === 'wire') {
+          ctx.beginPath();
+          ctx.moveTo(item.scr[0][0], item.scr[0][1]);
+          for (let i = 1; i < item.scr.length; i++) ctx.lineTo(item.scr[i][0], item.scr[i][1]);
+          ctx.strokeStyle = item.color;
+          ctx.lineWidth = item.width;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+        } else if (item.type === 'label') {
+          ctx.font = `700 ${item.sizePx}px "Segoe UI", Arial, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = 'rgba(15,23,42,0.78)';
+          const w = ctx.measureText(item.text).width + 8;
+          ctx.beginPath();
+          ctx.roundRect(item.x - w/2, item.y - 8.5, w, 17, 4);
+          ctx.fill();
+          ctx.fillStyle = item.color;
+          ctx.fillText(item.text, item.x, item.y + 0.5);
+        }
+      }
+    }
+
+    function buildTopComponents() {
+      const L = [];
+      const Z0 = BT / 2;
+
+      // 1. TWO 20P FEMALE HEADERS FOR ESP32-S3
+      addBox(L, toX(22.7), toY(13.7), Z0, toX(73.5), toY(16.3), Z0 + 8.5, '#1e293b', '#0f172a', '#0f172a', '#334155');
+      addBox(L, toX(22.7), toY(39.1), Z0, toX(73.5), toY(41.7), Z0 + 8.5, '#1e293b', '#0f172a', '#0f172a', '#334155');
+      if (espLift > 2) {
+        for (let i = 0; i < 20; i++) {
+          const hx = toX(espX(i));
+          addBox(L, hx - 0.5, toY(14.5), Z0 + 8.5, hx + 0.5, toY(15.5), Z0 + 8.65, '#020617');
+          addBox(L, hx - 0.5, toY(39.9), Z0 + 8.5, hx + 0.5, toY(40.9), Z0 + 8.65, '#020617');
+        }
+      }
+
+      // 2. FOUR TOP-SIDE JUMPER WIRES (J0=5V red, J_GND=dark, J1/J2=3.3V orange)
+      function addArch(px, py1, py2, h, col, w = 0.85) {
+        const pts = [];
+        for (let k = 0; k <= 8; k++) {
+          const t = k / 8;
+          pts.push([toX(px), toY(py1 + (py2 - py1) * t), Z0 + Math.sin(t * Math.PI) * h]);
+        }
+        addWire3D(L, pts, col, w, 0.25);
+      }
+      addArch(11.50, 38.0, 49.0, 3.0, '#ef4444', 1.15); // J0 thick 5V jumper
+      addArch(21.46, 7.5, 20.0, 2.8, '#64748b', 0.85);  // J_GND Servo mass
+      addArch(36.70, 32.5, 46.5, 3.2, '#f97316', 0.85); // J1 3.3V
+      addArch(57.50, 32.5, 56.5, 3.4, '#f97316', 0.85); // J2 3.3V
+
+      // 3. DOMINO 2P 5V 3A — AT FAR-LEFT EDGE (wire openings facing LEFT edge x=1.5!)
+      addBox(L, toX(1.5), toY(35.0), Z0, toX(9.3), toY(46.0), Z0 + 10.0, '#16a34a', '#15803d', '#14532d', '#14532d');
+      // 2 wire-entry dark sockets facing LEFT edge (x=1.45) + 2 incoming red/black wires showing plenty of room!
+      addBox(L, toX(1.4), toY(36.6), Z0 + 2.2, toX(1.7), toY(39.4), Z0 + 5.6, '#0f172a', '#0f172a');
+      addBox(L, toX(1.4), toY(41.7), Z0 + 2.2, toX(1.7), toY(44.5), Z0 + 5.6, '#0f172a', '#0f172a');
+      // Subtle short red & black power lead stubs entering Domino from outside left!
+      addWire3D(L, [[toX(-6.5), toY(38.0), Z0 + 3.9], [toX(1.5), toY(38.0), Z0 + 3.9]], '#ef4444', 1.6, 0.5);
+      addWire3D(L, [[toX(-6.5), toY(43.08), Z0 + 3.9], [toX(1.5), toY(43.08), Z0 + 3.9]], '#334155', 1.6, 0.5);
+      // 2 silver screws on top of Domino
+      addCylinder(L, toX(5.5), toY(38.0), Z0 + 10.0, Z0 + 10.5, 1.5, 10, '#cbd5e1', '#e2e8f0');
+      addCylinder(L, toX(5.5), toY(43.08), Z0 + 10.0, Z0 + 10.5, 1.5, 10, '#cbd5e1', '#e2e8f0');
+
+      // 4. ELECTROLYTIC CAPACITOR 1000uF/10V — 12.0mm CLEAR OF DOMINO! (x=17.5, y=40.54)
+      // Minus stripe at 90 deg (+Y side, facing GND pin y=43.08!)
+      addCylinder(L, toX(17.5), toY(40.54), Z0 + 0.4, Z0 + 13.0, 4.4, 18, '#1e293b', '#cbd5e1', 90, 28, '#f1f5f9');
+
+      // 5. POWER SWITCH SW (x=7.5, y=27.46..30.0)
+      addBox(L, toX(5.4), toY(25.5), Z0, toX(9.6), toY(32.0), Z0 + 4.4, '#334155', '#1e293b', '#0f172a');
+      addBox(L, toX(6.6), toY(26.5), Z0 + 4.4, toX(8.4), toY(29.2), Z0 + 7.2, '#ef4444', '#dc2626', '#991b1b');
+
+      // 6. DIODE SCHOTTKY 1N5822 (Big cylindrical 3A diode at x=15.0, y=13.46..27.46!)
+      // Thick silver bent leads
+      addWire3D(L, [
+        [toX(15.0), toY(27.46), Z0], [toX(15.0), toY(27.46), Z0 + 3.0],
+        [toX(15.0), toY(13.46), Z0 + 3.0], [toX(15.0), toY(13.46), Z0]
+      ], '#cbd5e1', 1.1);
+      // Black cylindrical DO-201AD body (9.4mm long, Ø 5.0mm) with GLEAMING SILVER CATHODE BAND at TOP (y -> 15.8)!
+      addAxialCyl(L, toX(15.0), toY(25.2), toX(15.0), toY(15.8), Z0 + 3.0, 2.4, [
+        [0.00, 0.72, '#18181b'],
+        [0.72, 0.90, '#e2e8f0'], // SILVER CATHODE BAND facing UP toward ESP 5V!
+        [0.90, 1.00, '#18181b']
+      ], 12);
+
+      // 7. LOGIC LEVEL SHIFTER 4CH (Royal Blue PCB at x=30.0..46.0, y=44.8..58.3)
+      addBox(L, toX(30.3), toY(45.2), Z0, toX(45.6), toY(47.8), Z0 + 3.0, '#1e293b', '#0f172a');
+      addBox(L, toX(30.3), toY(55.4), Z0, toX(45.6), toY(58.0), Z0 + 3.0, '#1e293b', '#0f172a');
+      addBox(L, toX(30.1), toY(44.9), Z0 + 3.0, toX(45.8), toY(58.3), Z0 + 4.5, '#2563eb', '#1d4ed8', '#1e3a8a', '#60a5fa');
+      for (let i = 0; i < 6; i++) {
+        const sx = toX(shfX(i));
+        addBox(L, sx - 0.5, toY(46.0), Z0 + 4.5, sx + 0.5, toY(47.0), Z0 + 5.2, '#facc15', '#ca8a04');
+        addBox(L, sx - 0.5, toY(56.2), Z0 + 4.5, sx + 0.5, toY(57.2), Z0 + 5.2, '#facc15', '#ca8a04');
+      }
+      [0, 1, 4, 5].forEach(i => {
+        const sx = toX(shfX(i));
+        addBox(L, sx - 0.85, toY(50.7), Z0 + 4.5, sx + 0.85, toY(52.5), Z0 + 5.5, '#18181b', '#09090b');
+      });
+
+      // 8. MALE HEADERS (Servo, LCD, DS18B20, Ngập, MQ-2)
+      function addMaleHeader(xs, py, baseCol = '#1e293b') {
+        addBox(L, toX(Math.min(...xs) - 1.25), toY(py - 1.25), Z0, toX(Math.max(...xs) + 1.25), toY(py + 1.25), Z0 + 2.6, baseCol, '#0f172a');
+        xs.forEach(px => addBox(L, toX(px - 0.35), toY(py - 0.35), Z0 + 2.6, toX(px + 0.35), toY(py + 0.35), Z0 + 8.6, '#fde047', '#eab308'));
+      }
+      addMaleHeader([21.46, 24.0, 26.54], 7.5, '#0f766e');               // Servo
+      addMaleHeader([shfX(0), shfX(1), shfX(2), shfX(3)], 62.5, '#15803d'); // LCD
+      addMaleHeader([50.0, 52.54, 55.08], 62.5, '#047857');              // DS18B20
+      addMaleHeader([60.0, 62.54, 65.08], 62.5, '#0f766e');              // Ngập
+      addMaleHeader([75.5, 78.04, 80.58], 62.5, '#b91c1c');              // MQ-2 (5V red base!)
+
+      // 9. RESISTORS: R3 (4.7kΩ Yellow-Violet-Red-Gold for DS18B20), R1 (1kΩ) & R2 (2kΩ) for MQ-2
+      // R3 (50.0..57.5, y=56.5)
+      addWire3D(L, [[toX(50.0), toY(56.5), Z0], [toX(50.0), toY(56.5), Z0 + 1.8], [toX(57.5), toY(56.5), Z0 + 1.8], [toX(57.5), toY(56.5), Z0]], '#cbd5e1', 0.55);
+      addResistor3D(L, toX(51.4), toY(56.5), toX(56.1), toY(56.5), Z0 + 1.8, 1.05, ['#eab308', '#7c3aed', '#dc2626', '#ca8a04']);
+      // R1 (1kΩ: 71.5..80.58, y=51.5)
+      addWire3D(L, [[toX(71.5), toY(51.5), Z0], [toX(71.5), toY(51.5), Z0 + 1.8], [toX(80.58), toY(51.5), Z0 + 1.8], [toX(80.58), toY(51.5), Z0]], '#cbd5e1', 0.55);
+      addResistor3D(L, toX(73.4), toY(51.5), toX(78.7), toY(51.5), Z0 + 1.8, 1.05, ['#7c2d12', '#111827', '#dc2626', '#eab308']);
+      // R2 (2kΩ: x=71.5, y=54.5..61.5)
+      addWire3D(L, [[toX(71.5), toY(54.5), Z0], [toX(71.5), toY(54.5), Z0 + 1.8], [toX(71.5), toY(61.5), Z0 + 1.8], [toX(71.5), toY(61.5), Z0]], '#cbd5e1', 0.55);
+      addResistor3D(L, toX(71.5), toY(55.7), toX(71.5), toY(60.3), Z0 + 1.8, 1.05, ['#dc2626', '#111827', '#dc2626', '#eab308']);
+
+      // 10. ESP32-S3-WROOM-1 (N16R8) CAM BOARD
+      const ez = Z0 + 8.5 + espLift;
+      if (espLift > 0.5) {
+        for (let i = 0; i < 20; i++) {
+          const px = toX(espX(i));
+          addWire3D(L, [[px, toY(15.0), ez], [px, toY(15.0), ez - 5.5]], '#cbd5e1', 0.5);
+          addWire3D(L, [[px, toY(40.4), ez], [px, toY(40.4), ez - 5.5]], '#cbd5e1', 0.5);
+        }
+      }
+      addBox(L, toX(21.5), toY(13.3), ez, toX(75.0), toY(42.1), ez + 1.6, '#18181b', '#09090b', '#111827', '#3f3f46');
+      addBox(L, toX(75.0), toY(18.5), ez, toX(83.5), toY(36.9), ez + 1.6, '#09090b', '#000000', '#09090b', '#52525b');
+      addWire3D(L, [
+        [toX(76.2), toY(21), ez + 1.8], [toX(81.8), toY(21), ez + 1.8],
+        [toX(81.8), toY(25), ez + 1.8], [toX(77.2), toY(25), ez + 1.8],
+        [toX(77.2), toY(29), ez + 1.8], [toX(81.8), toY(29), ez + 1.8],
+        [toX(81.8), toY(34), ez + 1.8]
+      ], '#eab308', 0.75, 2.2);
+
+      // Dual USB-C on LEFT edge
+      addBox(L, toX(20.2), toY(17.5), ez + 1.6, toX(27.5), toY(25.5), ez + 4.8, '#cbd5e1', '#94a3b8', '#64748b', '#475569');
+      addBox(L, toX(20.2), toY(29.8), ez + 1.6, toX(27.5), toY(37.8), ez + 4.8, '#cbd5e1', '#94a3b8', '#64748b', '#475569');
+      addBox(L, toX(29.5), toY(18.2), ez + 1.6, toX(33.0), toY(21.7), ez + 3.2, '#e2e8f0', '#64748b');
+      addBox(L, toX(29.5), toY(33.5), ez + 1.6, toX(33.0), toY(37.0), ez + 3.2, '#e2e8f0', '#64748b');
+      addBox(L, toX(30.2), toY(26.5), ez + 1.6, toX(33.2), toY(29.5), ez + 2.6, '#38bdf8', '#0284c7');
+
+      // White FPC + Silver RF Can + Orange Ribbon + OV3660 Camera
+      addBox(L, toX(39.0), toY(19.5), ez + 1.6, toX(42.8), toY(35.8), ez + 3.8, '#f1f5f9', '#cbd5e1', '#94a3b8');
+      addBox(L, toX(53.0), toY(18.5), ez + 1.6, toX(74.5), toY(36.9), ez + 4.8, '#cbd5e1', '#94a3b8', '#64748b', '#64748b');
+      addBox(L, toX(42.6), toY(24.2), ez + 3.5, toX(59.0), toY(31.2), ez + 4.95, '#d97706', '#b45309');
+      addBox(L, toX(58.0), toY(23.2), ez + 4.8, toX(67.0), toY(32.2), ez + 8.6, '#18181b', '#09090b', '#09090b', '#3f3f46');
+      addCylinder(L, toX(62.5), toY(27.7), ez + 8.6, ez + 12.6, 3.6, 14, '#1e293b', '#0f172a');
+      addCylinder(L, toX(62.5), toY(27.7), ez + 12.6, ez + 13.0, 1.8, 12, '#0284c7', '#38bdf8');
+
+      // Labels
+      if (Math.cos(pitch) >= 0.1) {
+        addLabel3D(L, toX(62.5), toY(27.7), ez + 15.8, 'ESP32-S3 + OV3660', '#f8fafc', 12);
+        addLabel3D(L, toX(3.5), toY(40.5), Z0 + 13.5, '◀ Domino 5V 3A', '#86efac', 12);
+        addLabel3D(L, toX(17.5), toY(40.5), Z0 + 16.0, '1000µF', '#fde68a', 12);
+        addLabel3D(L, toX(14.0), toY(19.0), Z0 + 8.5, '1N5822', '#fbbf24', 12);
+        addLabel3D(L, toX(38.0), toY(51.5), Z0 + 8.5, 'Level Shifter', '#93c5fd', 12);
+        addLabel3D(L, toX(24.0), toY(6.0), Z0 + 11.2, 'Servo', '#5eead4', 12);
+        addLabel3D(L, toX(35.4), toY(64.5), Z0 + 11.0, 'LCD', '#86efac', 12);
+        addLabel3D(L, toX(57.5), toY(64.5), Z0 + 11.0, 'DS18B20 · Ngập', '#6ee7b7', 12);
+        addLabel3D(L, toX(78.0), toY(64.5), Z0 + 11.0, 'MQ-2 (5V)', '#fca5a5', 12);
+      }
+      return L;
+    }
+
+    function drawPCBSlab() {
+      const slab = [];
+      addBox(slab, toX(0), toY(0), -BT/2, toX(BW), toY(BH), BT/2, '#1e5631', '#a8844c', '#b58d52', '#0f172a');
+      drawList(slab);
+
+      const viewingTop = Math.cos(pitch) >= 0;
+      const zSurf = viewingTop ? (BT / 2 + 0.04) : (-BT / 2 - 0.04);
+
+      for (const [hx, hy] of HOLES_MM) {
+        const sp = proj(toX(hx), toY(hy), zSurf);
+        ctx.beginPath();
+        ctx.arc(sp[0], sp[1], Math.max(2, 1.5 * sp[3]), 0, Math.PI * 2);
+        ctx.fillStyle = isLight() ? '#e2e8f0' : '#0f172a';
+        ctx.fill();
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+
+      if (viewingTop) {
+        const aPts = [
+          proj(toX(74.5), toY(13.2), zSurf), proj(toX(87.5), toY(13.2), zSurf),
+          proj(toX(87.5), toY(34.2), zSurf), proj(toX(74.5), toY(34.2), zSurf)
+        ];
+        ctx.beginPath();
+        ctx.moveTo(aPts[0][0], aPts[0][1]);
+        for (let i = 1; i < 4; i++) ctx.lineTo(aPts[i][0], aPts[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+        ctx.fill();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = '#f87171';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        for (const [px, py, d] of PADS_MM) {
+          const sp = proj(toX(px), toY(py), zSurf);
+          ctx.beginPath();
+          ctx.arc(sp[0], sp[1], Math.max(1.2, (d / 2) * sp[3]), 0, Math.PI * 2);
+          ctx.fillStyle = '#ca8a04';
+          ctx.fill();
+        }
+      } else {
+        for (const tr of TRACES_MM) {
+          const spts = tr.pts.map(pt => proj(toX(pt[0]), toY(pt[1]), zSurf));
+          ctx.beginPath();
+          ctx.moveTo(spts[0][0], spts[0][1]);
+          for (let i = 1; i < spts.length; i++) ctx.lineTo(spts[i][0], spts[i][1]);
+          ctx.strokeStyle = '#7c2d12';
+          ctx.lineWidth = Math.max(1.8, (tr.w + 0.35) * spts[0][3]);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(spts[0][0], spts[0][1]);
+          for (let i = 1; i < spts.length; i++) ctx.lineTo(spts[i][0], spts[i][1]);
+          ctx.strokeStyle = tr.net === '5V' ? '#f59e0b' : (tr.net === 'GND' ? '#d97706' : '#e5a94c');
+          ctx.lineWidth = Math.max(1.4, tr.w * spts[0][3]);
+          ctx.stroke();
+        }
+        for (const [px, py, d] of PADS_MM) {
+          const sp = proj(toX(px), toY(py), zSurf);
+          const r = Math.max(1.6, (d / 2) * sp[3]);
+          ctx.beginPath();
+          ctx.arc(sp[0], sp[1], r, 0, Math.PI * 2);
+          ctx.fillStyle = '#d97706';
+          ctx.fill();
+          ctx.strokeStyle = '#78350f';
+          ctx.lineWidth = 0.7;
+          ctx.stroke();
+          const spTip = proj(toX(px), toY(py), zSurf - 0.75);
+          ctx.beginPath();
+          ctx.arc(spTip[0], spTip[1], r * 0.68, 0, Math.PI * 2);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(spTip[0] - r*0.18, spTip[1] - r*0.18, r * 0.25, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+        }
+        const lp = proj(toX(48), toY(21.5), zSurf);
+        ctx.font = `700 ${Math.max(12, Math.round(2.4 * lp[3]))}px Consolas, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fef3c7';
+        ctx.fillText('ESP32-S3 PARKING v2', lp[0], lp[1]);
+      }
+    }
+
+    function isLight() { return document.documentElement.classList.contains('light'); }
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.max(300, Math.round(rect.width * dpr));
+      canvas.height = Math.max(300, Math.round(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cxMid = rect.width / 2;
+      cyMid = rect.height / 2 + 8;
+    }
+
+    function draw() {
+      const rect = canvas.getBoundingClientRect();
+      const w = rect.width, h = rect.height;
+      const grad = ctx.createRadialGradient(w/2, h/2, 20, w/2, h/2, Math.max(w, h) * 0.7);
+      if (isLight()) { grad.addColorStop(0, '#f8fafc'); grad.addColorStop(1, '#e2e8f0'); }
+      else { grad.addColorStop(0, '#1e293b'); grad.addColorStop(1, '#090d16'); }
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      updateTrig();
+      const viewingTop = Math.cos(pitch) >= 0;
+      const topObjs = buildTopComponents();
+      if (viewingTop) { drawPCBSlab(); drawList(topObjs); }
+      else { drawList(topObjs); drawPCBSlab(); }
+
+      const yDeg = (((Math.round(yaw * 180 / Math.PI) % 360) + 360) % 360);
+      const pDeg = Math.round(pitch * 180 / Math.PI);
+      document.getElementById('angle-readout').textContent = `Yaw ${yDeg}° · Pitch ${pDeg}°`;
+      document.getElementById('side-pill').textContent = viewingTop
+        ? (espLift > 2 ? 'Mặt trên v2 (Đã nhấc ESP32)' : 'Mặt trên v2 (Domino mép trái + 1N5822 + MQ-2/DS18B20/Ngập)')
+        : 'Mặt dưới v2 (Mạch đồng & Mối hàn)';
+    }
+
+    function tick() {
+      if (autoSpin && !dragging) targetYaw += 0.012;
+      yaw += (targetYaw - yaw) * 0.18;
+      pitch += (targetPitch - pitch) * 0.18;
+      zoom += (targetZoom - zoom) * 0.18;
+      panX += (targetPanX - panX) * 0.18;
+      panY += (targetPanY - panY) * 0.18;
+      espLift += (targetLift - espLift) * 0.16;
+      draw();
+      requestAnimationFrame(tick);
+    }
+
+    canvas.addEventListener('pointerdown', e => {
+      dragging = true; lastX = e.clientX; lastY = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+      setActivePreset(null);
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      targetYaw += (e.clientX - lastX) * 0.011;
+      targetPitch += (e.clientY - lastY) * 0.011;
+      lastX = e.clientX; lastY = e.clientY;
+      if (targetPitch > Math.PI) { targetPitch -= Math.PI * 2; pitch -= Math.PI * 2; }
+      if (targetPitch < -Math.PI) { targetPitch += Math.PI * 2; pitch += Math.PI * 2; }
+    });
+    canvas.addEventListener('pointerup', () => { dragging = false; });
+    canvas.addEventListener('pointercancel', () => { dragging = false; });
+    canvas.addEventListener('wheel', e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.1 : 0.91); }, { passive: false });
+
+    function zoomBy(f) { targetZoom = Math.min(12.0, Math.max(2.6, targetZoom * f)); }
+    function setActivePreset(id) {
+      ['btn-iso', 'btn-pwr', 'btn-bot'].forEach(b => document.getElementById(b).dataset.active = String(b === id));
+    }
+    function setPreset(name) {
+      autoSpin = false; document.getElementById('btn-spin').dataset.active = 'false';
+      if (name === 'iso') {
+        targetYaw = 0.62; targetPitch = 0.90; targetZoom = 5.1; targetPanX = 0; targetPanY = 0;
+        setActivePreset('btn-iso');
+      } else if (name === 'pwr') {
+        targetYaw = 0.42; targetPitch = 0.72; targetZoom = 8.4; targetPanX = 165; targetPanY = 30;
+        setActivePreset('btn-pwr');
+      } else if (name === 'bot') {
+        targetYaw = 0.0; targetPitch = Math.PI - 0.02; targetZoom = 4.9; targetPanX = 0; targetPanY = 0;
+        setActivePreset('btn-bot');
+      }
+    }
+    function toggleLift() { targetLift = targetLift > 0 ? 0 : 18; document.getElementById('btn-lift').dataset.active = String(targetLift > 0); }
+    function toggleSpin() { autoSpin = !autoSpin; targetPanX = 0; targetPanY = 0; document.getElementById('btn-spin').dataset.active = String(autoSpin); }
+
+    window.addEventListener('resize', resize);
+    window.addEventListener('themechange', draw);
+    resize();
+    tick();
+  </script>
+</body>
+</html>
