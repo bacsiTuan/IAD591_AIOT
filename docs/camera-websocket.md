@@ -1,0 +1,125 @@
+# ESP32 camera capture over WebSocket
+
+The Python backend sends a capture command to an ESP32-S3. The device captures a fresh
+JPEG and sends it as **one binary WebSocket message on the same connection**. The
+backend runs the existing OpenAI, parking-session, billing and Telegram pipeline.
+There is no Base64 overhead and no inbound port needs to be opened on the ESP32.
+
+## Deployment
+
+1. Keep the existing DB, OpenAI and Telegram environment variables on DigitalOcean.
+   Add a new, long random `CAMERA_WS_TOKEN` in the backend component's environment.
+   Generate it locally, for example with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   Use the same value in the ESP32's ignored `config.h`. Never use a DB password or
+   an OpenAI/Telegram key as the device token. Do not put the token in a URL.
+2. Install `backend/requirements.txt`, including `uvicorn[standard]` for WebSocket support.
+3. Run **one worker and one replica**:
+   `uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --ws-max-size 10485760 --ws-max-queue 4`.
+   On a platform that supplies `PORT`, use that value instead of `8000`.
+   Connections and pending commands are in memory; multiple workers/replicas need a
+   shared broker and command routing before they can be enabled. Restart/deploy drops
+   pending commands; the ESP32 reconnects, and the controller can request a new image.
+4. Keep WebSocket upgrades enabled on the reverse proxy and use HTTPS/WSS publicly.
+   The configured public backend base is
+   `https://iota-api-ctxt6.ondigitalocean.app/ai-iot`.
+   `/ai-iot` is a routing prefix: the FastAPI routes themselves start at `/api`.
+5. An empty `CAMERA_WS_TOKEN` disables the new camera endpoints (HTTP 503 / WS rejection)
+   while the existing API keeps working. CORS origins are browser origins, without a
+   trailing slash/path; configure the deployed dashboard's origin when needed.
+
+The supplied camera code does not contain DB, OpenAI or Telegram credentials.
+The existing `POST /api/parking/check` remains available for existing upload clients.
+
+## API for the server/controller
+
+Send `X-Camera-Token: <CAMERA_WS_TOKEN>` on both HTTP calls and the WS handshake.
+
+| Method | Path relative to the public backend base | Purpose |
+|---|---|---|
+| WS | `/api/cameras/{device_id}/ws` | ESP32's persistent connection |
+| GET | `/api/cameras` | Connected devices, pending command, last result |
+| POST | `/api/cameras/{device_id}/capture` | Push one capture command; HTTP 202 means dispatched |
+
+Device IDs contain 1–64 ASCII letters, digits, underscores or hyphens. Each ID has at
+most one live connection and one pending capture. The token is shared by trusted
+devices and the controller; the existing browser dashboard does not contain it.
+
+```bash
+export API_BASE=https://iota-api-ctxt6.ondigitalocean.app/ai-iot
+# Set CAMERA_WS_TOKEN locally using the same secret configured on the server.
+curl -H "X-Camera-Token: $CAMERA_WS_TOKEN" "$API_BASE/api/cameras"
+curl -X POST -H "X-Camera-Token: $CAMERA_WS_TOKEN" \
+  "$API_BASE/api/cameras/garage-1/capture"
+```
+
+HTTP 401: wrong/missing token; 404: offline device; 409: capture already in progress;
+503: disabled feature or connection not ready. Query `GET /api/cameras` for completion:
+202 is **not** confirmation that the image has been captured or analyzed.
+There is no automatic periodic capture: call the POST endpoint from your server
+scheduler when needed (for example once a minute). Failed uploads/analysis are not
+automatically retried, avoiding repeated AI charges and stale-frame replay.
+
+## Wire protocol v1
+
+1. Server sends `{"type":"ready","device_id":"garage-1","protocol_version":1,
+   "max_image_bytes":10485760,"heartbeat_interval_seconds":15}`.
+2. A POST trigger pushes `{"type":"capture","request_id":"<32 hex characters>",
+   "status":"requested","requested_at":"<UTC ISO timestamp>"}` to that device.
+3. Device may acknowledge with `{"type":"capture_started","request_id":"..."}`.
+4. Device sends **exactly one binary JPEG message** for the pending command. It must
+   not send a second frame or a frame without a command. The single pending command
+   correlates the binary frame to its request ID.
+5. Server sends `{"type":"processing","request_id":"..."}`, then
+   `{"type":"capture_result","request_id":"...","status":"completed","snapshot_id":123}`.
+   `snapshot_id` refers to the existing database snapshot, visible in the dashboard.
+6. On a camera failure, send `{"type":"capture_error","request_id":"..."}` instead
+   of an image. The server responds with an error result. Analysis/storage failures
+   also produce `capture_result` with `status:"error"` and a stable error `code`.
+   The controller can then request a new capture. A lost connection after committing
+   a snapshot can hide the success response; check the dashboard before retrying.
+
+Send JSON `{"type":"ping"}` at least every 15 seconds; the server answers
+`{"type":"pong"}`. WebSocket protocol pings alone do not update application liveness.
+The ESP32 continues servicing its socket while waiting for AI analysis.
+The server closes an idle device after `CAMERA_IDLE_TIMEOUT_SECONDS` (default 60).
+If no image arrives within `CAMERA_IMAGE_TIMEOUT_SECONDS` (default 30), it closes
+the socket; late frames cannot be assigned to a newer request. This deadline ends
+when the image arrives; AI processing uses the existing provider timeout/retries.
+JPEGs larger than 10 MiB are rejected; configure the ASGI/proxy message limit too.
+
+This project currently models **one four-slot garage**. Device IDs route commands;
+they do not create independent parking areas in the database. Use one camera covering
+all four slots. Separate garages would require extending the data model and prompt.
+
+## ESP32-S3 N16R8 setup
+
+Source: `firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino`.
+
+1. Copy `config.example.h` to `config.h` in the sketch folder. Fill in Wi-Fi and
+   `CAMERA_WS_TOKEN`. The production host, port 443 and `/ai-iot` prefix are prefilled.
+2. The example includes the public **GTS Root R4** CA verified against the supplied
+   DigitalOcean hostname. For another host, set `WS_ROOT_CA` to its trusted root CA
+   in PEM form. TLS verifies the server; the sketch waits for NTP time before WSS.
+   Do not use an insecure TLS bypass. If the host's issuer changes, update the CA.
+3. Arduino IDE: board **ESP32S3 Dev Module**, Flash **16 MB**, PSRAM **OPI PSRAM**,
+   and USB CDC On Boot enabled for native USB. Install **WebSockets by Markus Sattler**
+   and **ArduinoJson 7** from Library Manager. Upload and open Serial Monitor at 115200.
+4. The pin map matches the ESP32-S3-EYE reference used by the earlier test sketch.
+   N16R8 specifies flash/PSRAM, not camera wiring: keep the pin map from your working
+   camera test if your carrier is different. OV2640/OV3660/OV5640 are auto-detected by
+   the ESP32 camera driver when correctly wired and supported by your installed core.
+5. Wait for `Server ready`, then call the POST trigger. Check Serial Monitor and the
+   normal web dashboard. Capture starts only for a `capture` command, not arbitrary
+   incoming status or heartbeat messages.
+
+Alternatively, from `firmware/esp32_camera`, run `pio run -e esp32s3_camera` and
+`pio run -e esp32s3_camera -t upload`. The PlatformIO file pins the tested dependencies.
+For local LAN development only, set `WS_TLS=false`, `WS_PORT=8000`, `WS_BASE_PATH=""`
+and `WS_HOST` to the computer's LAN IP. `localhost` on an ESP32 refers to the ESP32.
+
+## Tests
+
+From `backend`: `python -m pytest -q`. Tests use temporary SQLite and mocked vision
+and Telegram: command delivery, request correlation, persistence, authentication,
+busy handling, upload failures, duplicate connections, heartbeats and reconnects.
+They do not require production secrets or send messages to the real Telegram chat.

@@ -1,0 +1,148 @@
+"""Server-pushed capture commands and JPEG uploads on the same WebSocket."""
+
+import asyncio
+import json
+import logging
+import re
+from secrets import compare_digest
+
+from fastapi import APIRouter, Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
+
+from app.config import MAX_IMAGE_BYTES, get_settings
+from app.routers.parking import process_parking_image
+from app.services.cameras import CameraConnection, camera_hub, utc_now
+
+router = APIRouter(prefix="/api/cameras", tags=["cameras"])
+log = logging.getLogger(__name__)
+DEVICE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+
+
+def authorize(token: str | None) -> None:
+    expected = get_settings().camera_ws_token
+    if not expected:
+        raise HTTPException(503, "Camera control is disabled: set CAMERA_WS_TOKEN")
+    if not token or not compare_digest(token.encode(), expected.encode()):
+        raise HTTPException(401, "Invalid camera token")
+
+
+def require_camera_token(x_camera_token: str | None = Header(default=None)) -> None:
+    authorize(x_camera_token)
+
+
+@router.get("", dependencies=[Depends(require_camera_token)])
+async def list_cameras():
+    return {"cameras": [c.status() for c in camera_hub.connections.values()]}
+
+
+@router.post("/{device_id}/capture", status_code=202, dependencies=[Depends(require_camera_token)])
+async def request_capture(device_id: str):
+    if not DEVICE_ID.fullmatch(device_id):
+        raise HTTPException(422, "Invalid device ID")
+    return await camera_hub.request_capture(device_id, get_settings().camera_image_timeout_seconds)
+
+
+async def handle_image(connection: CameraConnection, data: bytes) -> None:
+    if connection.pending is None or connection.pending["status"] not in {"requested", "capturing"}:
+        await connection.send({"type": "error", "code": "unexpected_image"})
+        return
+    connection.cancel_deadline()
+    connection.pending["status"] = "processing"
+    request_id = connection.pending["request_id"]
+    try:
+        if len(data) > MAX_IMAGE_BYTES:
+            raise HTTPException(413, "Image too large")
+        if not data.startswith(b"\xff\xd8"):
+            raise HTTPException(400, "Expected a JPEG binary message")
+        await connection.send({"type": "processing", "request_id": request_id})
+        result = await process_parking_image(data, "image/jpeg")
+    except HTTPException as exc:
+        # Provider errors can contain sensitive details. Expose a stable code only.
+        code = {400: "invalid_image", 413: "image_too_large", 502: "vision_unavailable"}.get(
+            exc.status_code, "processing_failed"
+        )
+        connection.finish("error", code=code)
+        await connection.send({"type": "capture_result", "request_id": request_id,
+                               "status": "error", "code": code})
+    except (WebSocketDisconnect, OSError):
+        raise
+    except Exception:
+        # Do not log exception text that could contain a DB URL or provider credentials.
+        log.error("Camera scan failed for device %s", connection.device_id)
+        connection.finish("error", code="processing_failed")
+        await connection.send({"type": "capture_result", "request_id": request_id,
+                               "status": "error", "code": "processing_failed"})
+    else:
+        connection.finish("completed", snapshot_id=result.snapshot_id)
+        await connection.send({"type": "capture_result", "request_id": request_id,
+                               "status": "completed", "snapshot_id": result.snapshot_id})
+
+
+async def handle_text(connection: CameraConnection, text: str) -> None:
+    if len(text) > 2048:
+        await connection.websocket.close(code=1009, reason="Control message too large")
+        return
+    try:
+        message = json.loads(text)
+    except (ValueError, RecursionError):
+        message = None
+    if not isinstance(message, dict):
+        await connection.send({"type": "error", "code": "invalid_message"})
+        return
+    kind = message.get("type")
+    if not isinstance(kind, str):
+        await connection.send({"type": "error", "code": "invalid_message"})
+        return
+    if kind == "ping":
+        await connection.send({"type": "pong"})
+        return
+    pending = connection.pending
+    if (kind not in {"capture_started", "capture_error"} or not pending
+            or message.get("request_id") != pending["request_id"]
+            or pending["status"] not in {"requested", "capturing"}):
+        await connection.send({"type": "error", "code": "unexpected_message"})
+        return
+    if kind == "capture_started":
+        pending["status"] = "capturing"
+    else:
+        request_id = pending["request_id"]
+        connection.finish("error", code="device_capture_failed")
+        await connection.send({"type": "capture_result", "request_id": request_id,
+                               "status": "error", "code": "device_capture_failed"})
+
+
+@router.websocket("/{device_id}/ws")
+async def camera_socket(websocket: WebSocket, device_id: str):
+    try:
+        authorize(websocket.headers.get("x-camera-token"))
+    except HTTPException:
+        await websocket.close(code=1008, reason="Camera token missing, invalid, or not configured")
+        return
+    if not DEVICE_ID.fullmatch(device_id):
+        await websocket.close(code=1008, reason="Invalid device ID")
+        return
+    connection = await camera_hub.connect(device_id, websocket)
+    if connection is None:
+        return
+    try:
+        await connection.send({"type": "ready", "device_id": device_id, "protocol_version": 1,
+                               "max_image_bytes": MAX_IMAGE_BYTES, "heartbeat_interval_seconds": 15})
+        connection.ready = True
+        while True:
+            try:
+                message = await asyncio.wait_for(
+                    websocket.receive(), timeout=get_settings().camera_idle_timeout_seconds
+                )
+            except asyncio.TimeoutError:
+                await websocket.close(code=1001, reason="Camera heartbeat timed out")
+                break
+            if message["type"] == "websocket.disconnect":
+                break
+            connection.last_seen_at = utc_now()
+            if message.get("bytes") is not None:
+                await handle_image(connection, message["bytes"])
+            elif message.get("text") is not None:
+                await handle_text(connection, message["text"])
+    except (WebSocketDisconnect, RuntimeError, OSError):
+        pass
+    finally:
+        camera_hub.disconnect(connection)

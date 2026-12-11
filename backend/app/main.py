@@ -7,7 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import models  # noqa: F401  (registers tables on Base.metadata)
 from app.config import get_settings
 from app.database import ensure_schema
-from app.routers import alerts, dashboard, parking, subscriptions
+from app.routers import alerts, cameras, dashboard, parking, subscriptions
+from app.services.cameras import camera_hub
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -15,7 +16,10 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     ensure_schema()
-    yield
+    try:
+        yield
+    finally:
+        await camera_hub.close()
 
 
 app = FastAPI(title="Smart Parking Garage API", version="1.0.0", lifespan=lifespan)
@@ -32,3 +36,4 @@ app.include_router(parking.router)
 app.include_router(dashboard.router)
 app.include_router(alerts.router)
 app.include_router(subscriptions.router)
+app.include_router(cameras.router)

@@ -9,7 +9,7 @@ frontend/  Vite + React dashboard (no login)
 
 ## How it works
 
-1. Another app calls `POST /api/parking/check` about once a minute, with one photo of the garage.
+1. The server can push a capture command over WebSocket to an ESP32-S3, which sends a JPEG back on the same connection. Existing upload clients can still call `POST /api/parking/check`. See [camera WebSocket setup and ESP32 code](docs/camera-websocket.md).
 2. OpenAI vision returns, for slots 1–4 (left to right, divided by the white lines), whether the slot is occupied and the plate.
 3. The result is saved as a JSON snapshot in the `snapshots` table.
 4. The scan is compared with the open sessions in `parking_sessions`:
@@ -96,6 +96,9 @@ If the dashboard runs on a different address, add it to `CORS_ORIGINS` in `backe
 | DELETE | `/api/subscriptions/{id}` | remove a pass |
 | POST | `/api/alerts` | fire / flood sensor alert → funny Telegram message. JSON body: `{"type": "fire" \| "flood", "location": "optional", "details": "optional"}` |
 | GET | `/api/health` | health check |
+| WS | `/api/cameras/{device_id}/ws` | authenticated ESP32 connection; receives capture commands and sends binary JPEGs |
+| GET | `/api/cameras` | connected cameras and latest capture result; requires `X-Camera-Token` |
+| POST | `/api/cameras/{device_id}/capture` | push one capture command (202); requires `X-Camera-Token` |
 
 ### `POST /api/parking/check`
 

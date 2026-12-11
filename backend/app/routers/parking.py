@@ -26,17 +26,22 @@ def _process(slots: list[dict], raw: dict) -> ScanResult:
 
 @router.post("/check", response_model=CheckResponse)
 async def check_parking_slot(image: UploadFile = File(..., description="Photo of the garage")):
-    ctype = image.content_type or ""
-    if ctype and not (ctype.startswith("image/") or ctype == "application/octet-stream"):
-        raise HTTPException(400, f"File must be an image, got {image.content_type}")
     data = await image.read()
+    return await process_parking_image(data, image.content_type)
+
+
+async def process_parking_image(data: bytes, content_type: str | None) -> CheckResponse:
+    """Shared HTTP/WebSocket path: analyze, commit tracking, then notify."""
+    ctype = content_type or ""
+    if ctype and not (ctype.startswith("image/") or ctype == "application/octet-stream"):
+        raise HTTPException(400, f"File must be an image, got {content_type}")
     if not data:
         raise HTTPException(400, "Empty image")
     if len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(413, "Image too large (max 10 MB)")
 
     try:
-        slots, raw = await analyze_image(data, image.content_type)
+        slots, raw = await analyze_image(data, content_type)
     except VisionError as exc:
         raise HTTPException(502, str(exc)) from exc
 

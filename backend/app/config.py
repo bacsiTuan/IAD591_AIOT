@@ -3,6 +3,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -34,6 +35,12 @@ class Settings(BaseSettings):
     telegram_chat_id: str = ""
 
     cors_origins: str = "http://localhost:5173"
+
+    # A separate shared device/control token; never use DB or OpenAI credentials on a camera.
+    # Empty disables the camera endpoints until the deployment is configured.
+    camera_ws_token: str = ""
+    camera_image_timeout_seconds: float = Field(default=30.0, ge=1, le=300)
+    camera_idle_timeout_seconds: float = Field(default=60.0, ge=5, le=600)
 
     @property
     def sqlalchemy_url(self) -> str:

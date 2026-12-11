@@ -14,3 +14,5 @@ dist/
 .idea/
 *claude/*
 .playwright-mcp/
+.pio/
+firmware/esp32_camera/ParkingCameraWS/config.h
