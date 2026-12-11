@@ -22,6 +22,7 @@ class CameraConnection:
     pending: dict | None = None
     last_capture: dict | None = None
     deadline: asyncio.Task | None = None
+    processing_task: asyncio.Task | None = None
     ready: bool = False
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 

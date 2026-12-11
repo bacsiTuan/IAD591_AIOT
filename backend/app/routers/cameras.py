@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+from contextlib import suppress
 from secrets import compare_digest
 
 from fastapi import APIRouter, Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
@@ -48,12 +49,27 @@ async def handle_image(connection: CameraConnection, data: bytes) -> None:
     connection.cancel_deadline()
     connection.pending["status"] = "processing"
     request_id = connection.pending["request_id"]
+    # Keep receiving heartbeats while AI/storage is slow; otherwise incoming JSON
+    # can fill the ASGI queue and prevent WebSocket protocol pongs from being read.
+    connection.processing_task = asyncio.create_task(process_image(connection, data, request_id))
+
+
+async def send_result(connection: CameraConnection, message: dict) -> None:
+    with suppress(WebSocketDisconnect, RuntimeError, OSError):
+        await connection.send(message)
+
+
+async def process_image(connection: CameraConnection, data: bytes, request_id: str) -> None:
     try:
         if len(data) > MAX_IMAGE_BYTES:
             raise HTTPException(413, "Image too large")
         if not data.startswith(b"\xff\xd8"):
             raise HTTPException(400, "Expected a JPEG binary message")
-        await connection.send({"type": "processing", "request_id": request_id})
+        try:
+            await connection.send({"type": "processing", "request_id": request_id})
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            connection.finish("error", code="connection_lost")
+            return
         result = await process_parking_image(data, "image/jpeg")
     except HTTPException as exc:
         # Provider errors can contain sensitive details. Expose a stable code only.
@@ -61,20 +77,18 @@ async def handle_image(connection: CameraConnection, data: bytes) -> None:
             exc.status_code, "processing_failed"
         )
         connection.finish("error", code=code)
-        await connection.send({"type": "capture_result", "request_id": request_id,
-                               "status": "error", "code": code})
-    except (WebSocketDisconnect, OSError):
-        raise
+        await send_result(connection, {"type": "capture_result", "request_id": request_id,
+                                       "status": "error", "code": code})
     except Exception:
         # Do not log exception text that could contain a DB URL or provider credentials.
         log.error("Camera scan failed for device %s", connection.device_id)
         connection.finish("error", code="processing_failed")
-        await connection.send({"type": "capture_result", "request_id": request_id,
-                               "status": "error", "code": "processing_failed"})
+        await send_result(connection, {"type": "capture_result", "request_id": request_id,
+                                       "status": "error", "code": "processing_failed"})
     else:
         connection.finish("completed", snapshot_id=result.snapshot_id)
-        await connection.send({"type": "capture_result", "request_id": request_id,
-                               "status": "completed", "snapshot_id": result.snapshot_id})
+        await send_result(connection, {"type": "capture_result", "request_id": request_id,
+                                       "status": "completed", "snapshot_id": result.snapshot_id})
 
 
 async def handle_text(connection: CameraConnection, text: str) -> None:
@@ -145,4 +159,11 @@ async def camera_socket(websocket: WebSocket, device_id: str):
     except (WebSocketDisconnect, RuntimeError, OSError):
         pass
     finally:
-        camera_hub.disconnect(connection)
+        connection.ready = False
+        try:
+            # Let an accepted scan finish committing even if the device disconnects.
+            # Keep its ID reserved until then, so a reconnect cannot race this scan.
+            if connection.processing_task:
+                await connection.processing_task
+        finally:
+            camera_hub.disconnect(connection)

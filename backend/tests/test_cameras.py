@@ -98,8 +98,41 @@ def test_processing_stays_busy_until_committed(db, vision, monkeypatch):
         ws.send_bytes(JPEG)
         assert ws.receive_json()["type"] == "processing"
         assert client.post(CAPTURE, headers=HEADERS).status_code == 409
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
         client.portal.call(release.set)
         assert ws.receive_json()["status"] == "completed"
+
+
+def test_disconnect_during_processing_does_not_cancel_scan(db, vision, monkeypatch):
+    from app.services.cameras import camera_hub
+
+    release = asyncio.Event()
+    original = cameras.process_parking_image
+
+    async def delayed(data, content_type):
+        await release.wait()
+        return await original(data, content_type)
+
+    async def finish_scan():
+        task = camera_hub.connections["garage-1"].processing_task
+        release.set()
+        await task
+
+    monkeypatch.setattr(cameras, "process_parking_image", delayed)
+    with TestClient(app) as client:
+        with client.websocket_connect(WS, headers=HEADERS) as ws:
+            ws.receive_json()
+            client.post(CAPTURE, headers=HEADERS)
+            ws.receive_json()
+            ws.send_bytes(JPEG)
+            assert ws.receive_json()["type"] == "processing"
+            ws.close()
+            client.portal.call(finish_scan)
+        assert len(vision) == 1
+        assert client.get("/api/parking/status").json()["slots"][0]["plate"] == "30A-12345"
+        with client.websocket_connect(WS, headers=HEADERS) as ws:
+            assert ws.receive_json()["type"] == "ready"
 
 
 @pytest.mark.parametrize("data,code", [(b"", "invalid_image"), (b"not-jpeg", "invalid_image"),
