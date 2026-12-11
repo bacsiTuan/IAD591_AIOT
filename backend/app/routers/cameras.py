@@ -9,10 +9,12 @@ from secrets import compare_digest
 
 from fastapi import APIRouter, Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from app.config import MAX_IMAGE_BYTES, get_settings
 from app.routers.parking import process_parking_image
 from app.services.cameras import CameraConnection, camera_hub, utc_now
+from app.services.camera_images import latest_jpeg, latest_metadata, save_latest
 
 router = APIRouter(prefix="/api/cameras", tags=["cameras"])
 log = logging.getLogger(__name__)
@@ -53,6 +55,43 @@ async def request_preview(device_id: str):
     )
 
 
+@router.post("/{device_id}/snapshot", status_code=202, dependencies=[Depends(require_camera_token)])
+async def request_snapshot(device_id: str):
+    """Dashboard test: capture and save the latest JPEG; no AI, parking sessions or Telegram."""
+    if not DEVICE_ID.fullmatch(device_id):
+        raise HTTPException(422, "Invalid device ID")
+    return await camera_hub.request_capture(
+        device_id, get_settings().camera_image_timeout_seconds, snapshot=True
+    )
+
+
+@router.get("/{device_id}/state", dependencies=[Depends(require_camera_token)])
+async def camera_state(device_id: str):
+    if not DEVICE_ID.fullmatch(device_id):
+        raise HTTPException(422, "Invalid device ID")
+    connection = camera_hub.connections.get(device_id)
+    return {
+        "device_id": device_id, "connected": bool(connection and connection.ready),
+        "connected_at": connection.connected_at if connection else None,
+        "last_seen_at": connection.last_seen_at if connection else None,
+        "pending": connection.pending if connection else None,
+        "last_capture": connection.last_capture if connection else None,
+        "latest_image": await run_in_threadpool(latest_metadata, device_id),
+    }
+
+
+@router.get("/{device_id}/latest.jpg", dependencies=[Depends(require_camera_token)])
+async def latest_image(device_id: str, request_id: str):
+    if not DEVICE_ID.fullmatch(device_id):
+        raise HTTPException(422, "Invalid device ID")
+    jpeg = await run_in_threadpool(latest_jpeg, device_id, request_id)
+    if jpeg is None:
+        raise HTTPException(404, "Photo unavailable or replaced; refresh camera state")
+    return Response(content=jpeg, media_type="image/jpeg", headers={
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"
+    })
+
+
 @router.get("/{device_id}/preview.jpg", dependencies=[Depends(require_camera_token)])
 async def get_preview(device_id: str, request_id: str):
     connection = camera_hub.connections.get(device_id)
@@ -77,8 +116,9 @@ async def handle_image(connection: CameraConnection, data: bytes) -> None:
     # Keep receiving heartbeats while AI/storage is slow; otherwise incoming JSON
     # can fill the ASGI queue and prevent WebSocket protocol pongs from being read.
     preview = connection.pending.get("mode") == "preview"
+    snapshot = connection.pending.get("mode") == "snapshot"
     connection.processing_task = asyncio.create_task(
-        process_image(connection, data, request_id, preview=preview)
+        process_image(connection, data, request_id, preview=preview, snapshot=snapshot)
     )
 
 
@@ -88,7 +128,8 @@ async def send_result(connection: CameraConnection, message: dict) -> None:
 
 
 async def process_image(
-    connection: CameraConnection, data: bytes, request_id: str, *, preview: bool = False
+    connection: CameraConnection, data: bytes, request_id: str, *, preview: bool = False,
+    snapshot: bool = False
 ) -> None:
     try:
         if len(data) > MAX_IMAGE_BYTES:
@@ -106,11 +147,29 @@ async def process_image(
                 "status": "completed", "mode": "preview", "image_bytes": len(data),
             })
             return
+        if snapshot:
+            try:
+                await run_in_threadpool(save_latest, connection.device_id, request_id, data, "snapshot")
+            except Exception:
+                log.error("Could not save camera photo for device %s", connection.device_id)
+                connection.finish("error", code="image_storage_unavailable")
+                await send_result(connection, {"type": "capture_result", "request_id": request_id,
+                                               "status": "error", "code": "image_storage_unavailable"})
+                return
+            connection.finish("completed", image_bytes=len(data))
+            await send_result(connection, {"type": "capture_result", "request_id": request_id,
+                                           "status": "completed", "mode": "snapshot", "image_bytes": len(data)})
+            return
         try:
             await connection.send({"type": "processing", "request_id": request_id})
         except (WebSocketDisconnect, RuntimeError, OSError):
             connection.finish("error", code="connection_lost")
             return
+        try:
+            await run_in_threadpool(save_latest, connection.device_id, request_id, data, "analysis")
+        except Exception:
+            # A dashboard-photo failure must not discard an otherwise valid parking scan.
+            log.warning("Could not save latest photo for device %s", connection.device_id)
         result = await process_parking_image(data, "image/jpeg")
     except HTTPException as exc:
         # Provider errors can contain sensitive details. Expose a stable code only.

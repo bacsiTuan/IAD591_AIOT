@@ -1,10 +1,10 @@
 :root {
-  --bg: #f4f5f7;
+  --bg: #f0f4f8;
   --panel: #ffffff;
-  --text: #1d2330;
-  --muted: #6b7280;
-  --border: #e3e6eb;
-  --floor: #1b1d22;
+  --text: #172d40;
+  --muted: #6a7d8e;
+  --border: #e0e8ef;
+  --floor: #142838;
   --line: #ffffff;
   --carpet: #b3261e;
   --parked: #16a34a;
@@ -25,23 +25,27 @@ a:hover { text-decoration: underline; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 24px;
-  background: var(--floor);
+  padding: 17px max(24px, calc((100vw - 1200px) / 2));
+  background: #102638;
   color: #fff;
 }
-.topbar h1 { font-size: 20px; margin: 0; }
+.topbar h1 { font-size: 19px; margin: 0; letter-spacing: -0.5px; }
+.brand { display: flex; align-items: center; gap: 11px; }
+.brand-mark { display: grid; place-items: center; width: 39px; height: 39px; border-radius: 11px; background: #26c5ad; color: #0a2631; font-size: 25px; font-weight: 800; }
+.brand > div > span { display: block; color: #91adbf; font-size: 11px; margin-top: 3px; letter-spacing: 0.7px; }
 .topbar nav { display: flex; gap: 8px; }
 .topbar nav a {
   color: #cbd5e1;
-  padding: 6px 12px;
-  border-radius: 6px;
+  padding: 9px 13px;
+  border-radius: 8px;
+  font-size: 13px;
 }
-.topbar nav a.active { background: #374151; color: #fff; text-decoration: none; }
+.topbar nav a.active { background: #294255; color: #fff; text-decoration: none; }
 
-main { max-width: 1200px; margin: 0 auto; padding: 24px; }
+main { max-width: 1248px; margin: 0 auto; padding: 30px 24px 48px; }
 h2 { margin: 28px 0 12px; font-size: 18px; }
 
-.summary { display: flex; gap: 12px; align-items: stretch; flex-wrap: wrap; }
+.summary { display: flex; gap: 14px; align-items: stretch; flex-wrap: wrap; }
 .stat {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -51,6 +55,34 @@ h2 { margin: 28px 0 12px; font-size: 18px; }
   display: flex;
   flex-direction: column;
 }
+.page-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 24px; }
+.eyebrow { color: #718695; font-size: 10px; font-weight: 700; letter-spacing: 1.7px; }
+.page-title { font-size: clamp(25px, 3vw, 32px); letter-spacing: -1px; margin: 5px 0 6px; }
+.page-heading p { margin: 0; font-size: 14px; color: var(--muted); }
+.refresh-button { display: flex; gap: 9px; align-items: center; padding: 10px 15px; font-size: 12px; font-weight: 600; color: #3f596d; }
+.refresh-button > span { font-size: 20px; line-height: 1; }
+.summary > .stat { flex: 1; padding: 17px 20px; border-radius: 14px; min-width: 180px; box-shadow: 0 2px 3px #1c3f5a03; }
+.stat small { color: #8797a4; font-size: 11px; margin-top: 4px; }
+.stat strong { margin-top: 4px; }
+.stat-occupied strong { color: #c88330; }
+.stat-available strong { color: #0b8b77; }
+.stat strong.small { margin: auto 0 0; line-height: 1.4; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.section-heading h2 { margin: 4px 0; font-size: 20px; letter-spacing: -0.5px; }
+.section-heading p { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.section-heading > a { font-size: 12px; font-weight: 600; }
+.layout-panel, .activity-panel { margin-top: 24px; background: #fff; padding: 23px; border: 1px solid var(--border); border-radius: 18px; }
+.layout-count { flex-shrink: 0; padding: 7px 11px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; color: var(--muted); }
+.layout-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; padding-top: 17px; }
+.layout-legend > span { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.layout-legend i { display: block; width: 7px; height: 7px; border-radius: 50%; }
+.legend-available { background: #739382; }
+.legend-parked { background: var(--parked); }
+.legend-stop { background: var(--stop); }
+.legend-blocked { background: var(--blocked); }
+.legend-monthly { background: var(--monthly); }
+.activity-table-scroll { margin-top: 16px; overflow-x: auto; }
+.activity-table-scroll table { min-width: 650px; }
 .stat span { color: var(--muted); font-size: 12px; text-transform: uppercase; }
 .stat strong { font-size: 22px; }
 .stat strong.small, .small { font-size: 14px; font-weight: 500; }
@@ -74,6 +106,7 @@ button:hover { background: #eef0f3; }
   border-bottom: 18px solid var(--carpet);
   overflow: hidden;
 }
+.slot-loading { color: #9db0bc; }
 .slot {
   min-height: 240px;
   padding: 14px;
@@ -215,3 +248,73 @@ tr.selected { background: #e0ecff; }
 .slot .release-btn { margin-top: auto; align-self: stretch; }
 .slot .release-btn:disabled { opacity: 0.6; cursor: default; }
 .manual-tag { color: var(--muted); font-size: 12px; }
+
+/* A real camera photo sits above the existing parking model. */
+.camera-panel { margin-top: 24px; background: #fff; border: 1px solid var(--border); border-radius: 18px; overflow: hidden; box-shadow: 0 6px 24px #193a5506; }
+.camera-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 23px; }
+.camera-panel-heading h2 { margin: 4px 0 0; font-size: 20px; letter-spacing: -0.5px; }
+.connection-badge { display: inline-flex; align-items: center; gap: 7px; color: #6e7e89; background: #f0f3f5; border: 1px solid #e2e8ed; border-radius: 999px; padding: 6px 11px; font-size: 11px; font-weight: 650; white-space: nowrap; }
+.connection-badge > span { height: 6px; width: 6px; background: #8a99a3; border-radius: 50%; }
+.connection-badge.is-online { color: #087b67; background: #eaf8f3; border-color: #caeade; }
+.connection-badge.is-online > span { background: #12aa83; box-shadow: 0 0 0 3px #12aa8314; }
+.camera-content { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(270px, 1fr); border-top: 1px solid var(--border); }
+.camera-image-stage { position: relative; display: grid; place-items: center; min-height: 410px; background: radial-gradient(ellipse at center, #1f394a, #0b1f2e); overflow: hidden; }
+.camera-photo { display: block; position: absolute; width: 100%; height: 100%; object-fit: contain; }
+.camera-placeholder { padding: 38px 24px; color: #91acbd; text-align: center; }
+.camera-placeholder > svg { color: #5d7d92; margin-bottom: 20px; }
+.camera-placeholder strong { display: block; font-size: 16px; color: #d6e1e9; font-weight: 500; }
+.camera-placeholder p { font-size: 12px; line-height: 1.6; max-width: 240px; margin: 10px auto 0; }
+.photo-label { position: absolute; top: 16px; left: 16px; display: flex; align-items: center; gap: 7px; color: #dbe7ee; background: #071b29b8; backdrop-filter: blur(6px); padding: 7px 10px; border: 1px solid #ffffff18; border-radius: 6px; font-size: 9px; letter-spacing: 1.2px; font-weight: 700; }
+.photo-label > span { background: #42cfb5; width: 5px; height: 5px; border-radius: 50%; }
+.camera-controls { padding: 25px; border-left: 1px solid var(--border); }
+.camera-control-icon { display: grid; place-items: center; width: 44px; height: 44px; color: #0b8b77; background: #eaf7f3; border-radius: 12px; margin-bottom: 15px; }
+.camera-controls h3 { font-size: 23px; line-height: 1.25; letter-spacing: -0.6px; margin: 0 0 10px; font-weight: 650; }
+.camera-controls > p { margin: 0 0 19px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.camera-test-button { width: 100%; height: 45px; display: flex; justify-content: center; align-items: center; gap: 9px; border: 0; border-radius: 10px; background: #0b8b77; color: #fff; font-size: 13px; font-weight: 650; box-shadow: 0 4px 9px #0b8b771a; }
+.camera-test-button:hover { background: #087561; }
+.camera-test-button:disabled { cursor: not-allowed; background: #e8eef1; color: #94a1aa; box-shadow: none; }
+.camera-controls > .camera-action-note { font-size: 10px; line-height: 1.5; margin: 9px 0 19px; color: #8a99a6; }
+.camera-details { margin: 0; padding-top: 15px; border-top: 1px solid var(--border); font-size: 11px; }
+.camera-details > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; }
+.camera-details dt { color: #7d8f9d; }
+.camera-details dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; color: #3c576a; }
+.camera-feedback { min-height: 16px; }
+.camera-feedback p, .camera-offline-note { margin: 12px 0 0; font-size: 11px; line-height: 1.55; }
+.camera-error { color: #b13b36; }
+.camera-success { color: #0a866f; }
+.camera-offline-note { color: #8b7759; }
+.camera-capture-overlay { position: absolute; inset: 0; display: flex; gap: 10px; align-items: center; justify-content: center; background: #0b223ac2; color: #fff; font-size: 13px; backdrop-filter: blur(3px); }
+.spinner { display: inline-block; flex-shrink: 0; width: 17px; height: 17px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+button:focus-visible, a:focus-visible { outline: 3px solid #6abdaf; outline-offset: 3px; }
+@media (max-width: 760px) {
+  .topbar { padding: 15px 18px; flex-wrap: wrap; gap: 16px; }
+  .topbar nav { width: 100%; justify-content: space-between; gap: 2px; }
+  .topbar nav a { padding: 8px 9px; font-size: 12px; }
+  main { padding: 23px 16px 35px; }
+  .page-heading { align-items: flex-start; }
+  .page-heading p { max-width: 200px; line-height: 1.5; font-size: 12px; }
+  .refresh-button { padding: 8px 10px; font-size: 10px; white-space: nowrap; }
+  .summary { gap: 10px; }
+  .summary > .stat { min-width: 0; flex: 1 1 calc(50% - 10px); padding: 14px; }
+  .stat span { font-size: 10px; }
+  .stat small { font-size: 10px; }
+  .stat strong.small { font-size: 12px; }
+  .camera-panel-heading { padding: 17px; }
+  .camera-panel-heading h2 { font-size: 18px; }
+  .camera-content { grid-template-columns: 1fr; }
+  .camera-image-stage { min-height: 0; height: auto; aspect-ratio: 4 / 3; }
+  .camera-controls { border-left: 0; border-top: 1px solid var(--border); padding: 20px; }
+  .camera-control-icon { display: none; }
+  .camera-controls h3 { font-size: 20px; }
+  .camera-controls > p { font-size: 12px; margin-bottom: 14px; }
+  .layout-panel, .activity-panel { padding: 17px; }
+  .section-heading { align-items: flex-start; }
+  .section-heading h2 { font-size: 18px; }
+  .layout-count { font-size: 10px; padding: 6px 8px; }
+  .slot { padding: 10px; min-height: 230px; }
+  .slot dl { font-size: 11px; gap: 3px 5px; }
+  .plate { font-size: 12px; padding: 3px 6px; }
+  .layout-legend { gap: 10px 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }

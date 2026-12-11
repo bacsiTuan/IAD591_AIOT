@@ -77,7 +77,9 @@ class CameraHub:
         if self.connections.get(connection.device_id) is connection:
             del self.connections[connection.device_id]
 
-    async def request_capture(self, device_id: str, timeout: float, *, preview: bool = False) -> dict:
+    async def request_capture(
+        self, device_id: str, timeout: float, *, preview: bool = False, snapshot: bool = False
+    ) -> dict:
         connection = self.connections.get(device_id)
         if connection is None:
             raise HTTPException(404, "Camera is not connected")
@@ -92,6 +94,8 @@ class CameraHub:
         }
         if preview:
             request["mode"] = "preview"
+        elif snapshot:
+            request["mode"] = "snapshot"
         connection.pending = request
         accepted = {"device_id": device_id, **request}
         try:

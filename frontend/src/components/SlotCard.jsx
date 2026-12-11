@@ -15,6 +15,9 @@ function ReleaseButton({ slot, onRelease, busy }) {
 }
 
 export default function SlotCard({ slot, onRelease, busy = false }) {
+  if (slot.occupied == null) {
+    return <div className="slot slot-loading"><div className="slot-number">Slot {slot.slot}</div><div className="slot-empty">—</div><span className="small">Awaiting status</span></div>;
+  }
   if (!slot.occupied && slot.blocker) {
     return (
       <div className="slot slot-blocked">

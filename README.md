@@ -74,12 +74,39 @@ python -m pytest -q
 
 ```bash
 cd frontend
-npm install
-cp .env.example .env   # only if the API is not on http://localhost:8000
-npm run dev            # http://localhost:5173
+npm ci
+npm run dev            # http://127.0.0.1:5173
 ```
 
-If the dashboard runs on a different address, add it to `CORS_ORIGINS` in `backend/.env`.
+The local dashboard proxies `/api` to the deployed backend at
+`https://iota-api-ctxt6.ondigitalocean.app/ai-iot`. To use another backend, copy
+`.env.example` to `.env.local` and set `API_PROXY_TARGET` (for example,
+`http://127.0.0.1:8000`). Leave `VITE_API_BASE_URL` empty to use the proxy.
+
+The overview shows the latest camera photo above the four parking spaces. **Test
+camera** requests one photo, saves it, and updates the image when it arrives. This
+button does not run parking analysis or send Telegram messages. The previous photo
+stays visible during capture, after a failure, and while the camera is offline.
+Reloading the page also restores the latest saved photo.
+
+Camera access uses the server-side `CAMERA_WS_TOKEN`, read automatically from the
+existing `backend/.env.camera` file, or from the frontend server environment. It must
+match the deployed backend and ESP32. Never put this key in a `VITE_*` variable.
+The local proxy binds to loopback and only exposes camera status, latest image and
+photo-only snapshot actions. Static hosting of `dist` needs an equivalent authenticated
+server-side proxy; the camera key is not embedded in the browser bundle.
+
+The backend automatically creates `camera_images`, retaining one latest JPEG per
+device (replaced by the next snapshot or normal camera analysis). RAM-only `/preview`
+tests remain separate and do not update this table.
+
+```bash
+npm test               # proxy tests and mocked browser tests; no physical captures
+npm run build
+```
+
+Browser tests use installed Microsoft Edge on Windows, or Playwright Chromium on
+other platforms (`npx playwright install chromium` if needed).
 
 ## API
 
@@ -101,6 +128,9 @@ If the dashboard runs on a different address, add it to `CORS_ORIGINS` in `backe
 | POST | `/api/cameras/{device_id}/capture` | push one capture command (202); requires `X-Camera-Token` |
 | POST | `/api/cameras/{device_id}/preview` | test JPEG upload to RAM only (202), without AI/parking writes/Telegram; requires `X-Camera-Token` |
 | GET | `/api/cameras/{device_id}/preview.jpg?request_id=...` | download that test JPEG; requires `X-Camera-Token` and matching request ID |
+| POST | `/api/cameras/{device_id}/snapshot` | photo-only dashboard capture and latest-image storage (202); requires `X-Camera-Token` |
+| GET | `/api/cameras/{device_id}/state` | online/pending state and saved latest-image metadata, including when offline; requires `X-Camera-Token` |
+| GET | `/api/cameras/{device_id}/latest.jpg?request_id=...` | latest saved JPEG with matching request ID; requires `X-Camera-Token` |
 
 ### `POST /api/parking/check`
 

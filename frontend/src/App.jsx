@@ -7,10 +7,10 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <h1>🅿️ Smart Parking</h1>
+        <div className="brand"><span className="brand-mark" aria-hidden="true">P</span><div><h1>Smart Parking</h1><span>AIoT control center</span></div></div>
         <nav>
           <NavLink to="/" end>
-            Live status
+            Overview
           </NavLink>
           <NavLink to="/history">Car history</NavLink>
           <NavLink to="/subscriptions">Monthly passes</NavLink>

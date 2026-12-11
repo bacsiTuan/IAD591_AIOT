@@ -1,13 +1,28 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String
+from sqlalchemy.dialects.mysql import MEDIUMBLOB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
 
 STATUS_ACTIVE = "active"
 STATUS_COMPLETED = "completed"
+
+
+class CameraImage(Base):
+    """Latest JPEG per camera; independent of parking analysis and sessions."""
+
+    __tablename__ = "camera_images"
+
+    device_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(32))
+    received_at: Mapped[datetime] = mapped_column(DateTime)
+    image_bytes: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(16))
+    # Plain MySQL BLOB is limited to 64 KiB; camera uploads allow up to 10 MiB.
+    jpeg: Mapped[bytes] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql"))
 
 
 class Snapshot(Base):

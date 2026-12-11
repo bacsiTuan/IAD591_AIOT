@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cameraRequestError } from "../server/cameraProxy.mjs";
+
+function request(path = "/api/cameras/garage-1/snapshot", overrides = {}) {
+  return { url: path, method: "POST", headers: {
+    host: "127.0.0.1:5173", origin: "http://127.0.0.1:5173",
+    "sec-fetch-site": "same-origin", "x-camera-action": "snapshot", ...overrides,
+  } };
+}
+
+test("allows the local snapshot action and image/state reads", () => {
+  assert.equal(cameraRequestError(request(), true), null);
+  for (const path of ["state", "latest.jpg?request_id=abc"]) {
+    assert.equal(cameraRequestError({ ...request(`/api/cameras/garage-1/${path}`), method: "GET" }, true), null);
+  }
+});
+test("does not expose production capture, raw preview, sessions, or WS credentials", () => {
+  for (const path of ["capture", "preview", "ws", "preview.jpg", "../capture"]) {
+    assert.equal(cameraRequestError(request(`/api/cameras/garage-1/${path}`), true)[0], 403);
+  }
+});
+test("rejects cross-origin requests even if the caller knows the action header", () => {
+  assert.equal(cameraRequestError(request(undefined, { origin: "https://example.com" }), true)[0], 403);
+  assert.equal(cameraRequestError(request(undefined, { "sec-fetch-site": "cross-site" }), true)[0], 403);
+  assert.equal(cameraRequestError(request(undefined, { origin: "http://localhost:9999" }), true)[0], 403);
+});
+test("requires explicit action header and a server-side credential", () => {
+  assert.equal(cameraRequestError(request(undefined, { "x-camera-action": undefined }), true)[0], 403);
+  assert.equal(cameraRequestError(request(), false)[0], 503);
+});
+test("does not change non-camera API requests", () => {
+  assert.equal(cameraRequestError({ url: "/api/parking/status", method: "GET", headers: {} }, false), null);
+});

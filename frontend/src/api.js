@@ -1,4 +1,4 @@
-const BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+const BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
 // FastAPI errors: {"detail": "text"} or, for validation, {"detail": [{"msg": "..."}, ...]}
 function errorText(detail, fallback) {
@@ -16,7 +16,9 @@ async function request(path, options = {}) {
     } catch {
       /* not JSON */
     }
-    throw new Error(`${res.status}: ${detail}`);
+    const error = new Error(`${res.status}: ${detail}`);
+    error.status = res.status;
+    throw error;
   }
   return res.status === 204 ? null : res.json();
 }
@@ -39,6 +41,20 @@ export const api = {
   deleteSubscription: (id) => send("DELETE", `/api/subscriptions/${id}`),
   releaseSlot: (slot, reason) =>
     send("POST", `/api/parking/slots/${slot}/release`, reason ? { reason } : undefined),
+  cameraState: (device, signal) => request(`/api/cameras/${encodeURIComponent(device)}/state`, { signal, cache: "no-store" }),
+  testCamera: (device, signal) => request(`/api/cameras/${encodeURIComponent(device)}/snapshot`, {
+    method: "POST", signal, headers: { "X-Camera-Action": "snapshot" },
+  }),
+  cameraImage: async (device, requestId, signal) => {
+    const result = await fetch(`${BASE}/api/cameras/${encodeURIComponent(device)}/latest.jpg?request_id=${encodeURIComponent(requestId)}`,
+      { signal, cache: "no-store" });
+    if (!result.ok) {
+      const error = new Error("Latest photo is not available yet.");
+      error.status = result.status;
+      throw error;
+    }
+    return result.blob();
+  },
 };
 
 export function sessionType(s) {

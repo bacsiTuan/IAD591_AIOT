@@ -1,0 +1,55 @@
+import { readFileSync } from "node:fs";
+
+const CAMERA_PATH = /^\/api\/cameras\/[A-Za-z0-9_-]{1,64}\/(state|snapshot|latest\.jpg)$/;
+
+export function cameraRequestError(request, hasToken) {
+  const path = (request.url || "").split("?")[0];
+  if (!path.startsWith("/api/cameras")) return null;
+  const match = path.match(CAMERA_PATH);
+  if (!match || !["GET", "POST"].includes(request.method)
+      || (request.method === "POST") !== (match[1] === "snapshot")) {
+    return [403, "This camera action is not available from the local dashboard."];
+  }
+  const site = request.headers["sec-fetch-site"];
+  if (site && site !== "same-origin" && site !== "none") {
+    return [403, "Camera requests must come from this dashboard."];
+  }
+  const origin = request.headers.origin;
+  if (origin) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)
+          || parsed.host !== request.headers.host) throw new Error("Invalid origin");
+    } catch {
+      return [403, "Camera requests must come from this dashboard."];
+    }
+  }
+  if (request.method === "POST" && request.headers["x-camera-action"] !== "snapshot") {
+    return [403, "Camera action header is required."];
+  }
+  if (!hasToken) return [503, "Camera access is not configured on the local dashboard server."];
+  return null;
+}
+
+export function cameraToken(env, fallbackFile) {
+  if (env.CAMERA_WS_TOKEN) return env.CAMERA_WS_TOKEN;
+  try {
+    const line = readFileSync(fallbackFile, "utf8").split(/\r?\n/)
+      .find((value) => value.startsWith("CAMERA_WS_TOKEN="));
+    return line ? line.slice("CAMERA_WS_TOKEN=".length).trim().replace(/^(["'])(.*)\1$/, "$2") : "";
+  } catch {
+    return "";
+  }
+}
+
+export function localCameraGuard(token) {
+  const install = (server) => {
+    server.middlewares.use((request, response, next) => {
+      const error = cameraRequestError(request, Boolean(token));
+      if (!error) return next();
+      response.writeHead(error[0], { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({ detail: error[1] }));
+    });
+  };
+  return { name: "local-camera-access", configureServer: install, configurePreviewServer: install };
+}

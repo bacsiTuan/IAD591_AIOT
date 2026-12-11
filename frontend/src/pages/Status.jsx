@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtDuration, fmtMoney, fmtTime, sessionType } from "../api.js";
 import SlotCard from "../components/SlotCard.jsx";
+import CameraPanel from "../components/CameraPanel.jsx";
 
 const REFRESH_MS = 15000;
-const EMPTY_SLOTS = [1, 2, 3, 4].map((n) => ({ slot: n, occupied: false }));
+const EMPTY_SLOTS = [1, 2, 3, 4].map((n) => ({ slot: n, occupied: null }));
 
 export default function Status() {
   const [status, setStatus] = useState(null);
@@ -64,31 +65,38 @@ export default function Status() {
 
   return (
     <section>
+      <div className="page-heading"><div><span className="eyebrow">PARKING OPERATIONS</span><h2 className="page-title">Parking overview</h2><p>Your camera and parking spaces, in one place.</p></div>
+        <button className="refresh-button" onClick={load}><span aria-hidden="true">↻</span> Refresh data</button></div>
       <div className="summary">
-        <div className="stat">
+        <div className="stat stat-occupied">
           <span>Occupied</span>
           <strong>{status ? status.occupied_count : "—"}</strong>
+          <small>vehicles in the garage</small>
         </div>
-        <div className="stat">
-          <span>Free</span>
+        <div className="stat stat-available">
+          <span>Available</span>
           <strong>{status ? status.free_count : "—"}</strong>
+          <small>spaces ready to park</small>
         </div>
-        {status?.blocked_count > 0 && (
-          <div className="stat stat-blocked">
+          <div className={`stat ${status?.blocked_count > 0 ? "stat-blocked" : ""}`}>
             <span>Blocked</span>
-            <strong>{status.blocked_count}</strong>
+            <strong>{status ? status.blocked_count : "—"}</strong>
+            <small>spaces needing attention</small>
           </div>
-        )}
         <div className="stat">
-          <span>Last scan</span>
-          <strong className="small">{status ? fmtTime(status.updated_at) : "—"}</strong>
+          <span>Last analysis</span>
+          <strong className="small">{status?.updated_at ? fmtTime(status.updated_at) : "No analysis yet"}</strong>
+          <small>latest processed parking scan</small>
         </div>
-        <button onClick={load}>Refresh</button>
       </div>
 
       {error && <div className="error">{error}</div>}
       {notice && <div className="notice">{notice}</div>}
 
+      <CameraPanel />
+
+      <section className="layout-panel" aria-labelledby="layout-heading">
+      <div className="section-heading"><div><span className="eyebrow">PARKING MODEL</span><h2 id="layout-heading">Parking layout</h2><p>Occupancy and vehicle details from the latest analysis.</p></div><span className="layout-count">4 parking spaces</span></div>
       <div className="garage">
         {(status?.slots ?? EMPTY_SLOTS).map((slot) => (
           <SlotCard
@@ -99,8 +107,12 @@ export default function Status() {
           />
         ))}
       </div>
+      <div className="layout-legend"><span><i className="legend-available" />Available</span><span><i className="legend-parked" />Parked</span><span><i className="legend-stop" />Short stop</span><span><i className="legend-blocked" />Blocked</span><span><i className="legend-monthly" />Monthly pass</span></div>
+      </section>
 
-      <h2>Latest activity</h2>
+      <section className="activity-panel" aria-labelledby="activity-heading">
+      <div className="section-heading"><div><span className="eyebrow">PARKING SESSIONS</span><h2 id="activity-heading">Latest activity</h2></div><Link to="/history">View history <span aria-hidden="true">↗</span></Link></div>
+      <div className="activity-table-scroll">
       <table>
         <thead>
           <tr>
@@ -139,6 +151,8 @@ export default function Status() {
           ))}
         </tbody>
       </table>
+      </div>
+      </section>
     </section>
   );
 }
