@@ -39,6 +39,8 @@ Send `X-Camera-Token: <CAMERA_WS_TOKEN>` on both HTTP calls and the WS handshake
 | WS | `/api/cameras/{device_id}/ws` | ESP32's persistent connection |
 | GET | `/api/cameras` | Connected devices, pending command, last result |
 | POST | `/api/cameras/{device_id}/capture` | Push one capture command; HTTP 202 means dispatched |
+| POST | `/api/cameras/{device_id}/preview` | Capture a test JPEG into RAM only; no AI, parking-data writes or Telegram |
+| GET | `/api/cameras/{device_id}/preview.jpg?request_id=...` | Download the latest test JPEG using its matching request ID |
 
 Device IDs contain 1–64 ASCII letters, digits, underscores or hyphens. Each ID has at
 most one live connection and one pending capture. The token is shared by trusted
@@ -89,6 +91,14 @@ If no image arrives within `CAMERA_IMAGE_TIMEOUT_SECONDS` (default 30), it close
 the socket; late frames cannot be assigned to a newer request. This deadline ends
 when the image arrives; AI processing uses the existing provider timeout/retries.
 JPEGs larger than 10 MiB are rejected; configure the ASGI/proxy message limit too.
+
+For a camera-upload test, use the **preview** endpoint. It sends the same capture
+command with `mode:"preview"`, so the existing ESP32 firmware works without reflashing.
+The server keeps the latest preview JPEG in memory on that live connection and ends
+the request before calling the AI/parking/Telegram pipeline. The authenticated JPEG
+endpoint requires the exact preview request ID, returns `Cache-Control: no-store`,
+and stops serving the image when the device disconnects or the server restarts.
+This is separate from the `/capture` endpoint, which keeps the normal production flow.
 
 This project currently models **one four-slot garage**. Device IDs route commands;
 they do not create independent parking areas in the database. Use one camera covering

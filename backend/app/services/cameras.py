@@ -21,6 +21,8 @@ class CameraConnection:
     last_seen_at: str = field(default_factory=utc_now)
     pending: dict | None = None
     last_capture: dict | None = None
+    preview_image: bytes | None = field(default=None, repr=False)
+    preview_request_id: str | None = None
     deadline: asyncio.Task | None = None
     processing_task: asyncio.Task | None = None
     ready: bool = False
@@ -75,7 +77,7 @@ class CameraHub:
         if self.connections.get(connection.device_id) is connection:
             del self.connections[connection.device_id]
 
-    async def request_capture(self, device_id: str, timeout: float) -> dict:
+    async def request_capture(self, device_id: str, timeout: float, *, preview: bool = False) -> dict:
         connection = self.connections.get(device_id)
         if connection is None:
             raise HTTPException(404, "Camera is not connected")
@@ -88,6 +90,8 @@ class CameraHub:
             "status": "requested",
             "requested_at": utc_now(),
         }
+        if preview:
+            request["mode"] = "preview"
         connection.pending = request
         accepted = {"device_id": device_id, **request}
         try:

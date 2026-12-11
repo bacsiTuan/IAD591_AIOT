@@ -8,6 +8,7 @@ from contextlib import suppress
 from secrets import compare_digest
 
 from fastapi import APIRouter, Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response
 
 from app.config import MAX_IMAGE_BYTES, get_settings
 from app.routers.parking import process_parking_image
@@ -42,6 +43,30 @@ async def request_capture(device_id: str):
     return await camera_hub.request_capture(device_id, get_settings().camera_image_timeout_seconds)
 
 
+@router.post("/{device_id}/preview", status_code=202, dependencies=[Depends(require_camera_token)])
+async def request_preview(device_id: str):
+    """Capture a JPEG into RAM only. No AI, parking DB writes or notifications."""
+    if not DEVICE_ID.fullmatch(device_id):
+        raise HTTPException(422, "Invalid device ID")
+    return await camera_hub.request_capture(
+        device_id, get_settings().camera_image_timeout_seconds, preview=True
+    )
+
+
+@router.get("/{device_id}/preview.jpg", dependencies=[Depends(require_camera_token)])
+async def get_preview(device_id: str, request_id: str):
+    connection = camera_hub.connections.get(device_id)
+    if connection is None or connection.preview_image is None:
+        raise HTTPException(404, "No preview available for this connected camera")
+    if connection.preview_request_id != request_id:
+        raise HTTPException(409, "Preview request ID does not match the latest image")
+    return Response(
+        content=connection.preview_image,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 async def handle_image(connection: CameraConnection, data: bytes) -> None:
     if connection.pending is None or connection.pending["status"] not in {"requested", "capturing"}:
         await connection.send({"type": "error", "code": "unexpected_image"})
@@ -51,7 +76,10 @@ async def handle_image(connection: CameraConnection, data: bytes) -> None:
     request_id = connection.pending["request_id"]
     # Keep receiving heartbeats while AI/storage is slow; otherwise incoming JSON
     # can fill the ASGI queue and prevent WebSocket protocol pongs from being read.
-    connection.processing_task = asyncio.create_task(process_image(connection, data, request_id))
+    preview = connection.pending.get("mode") == "preview"
+    connection.processing_task = asyncio.create_task(
+        process_image(connection, data, request_id, preview=preview)
+    )
 
 
 async def send_result(connection: CameraConnection, message: dict) -> None:
@@ -59,12 +87,25 @@ async def send_result(connection: CameraConnection, message: dict) -> None:
         await connection.send(message)
 
 
-async def process_image(connection: CameraConnection, data: bytes, request_id: str) -> None:
+async def process_image(
+    connection: CameraConnection, data: bytes, request_id: str, *, preview: bool = False
+) -> None:
     try:
         if len(data) > MAX_IMAGE_BYTES:
             raise HTTPException(413, "Image too large")
         if not data.startswith(b"\xff\xd8"):
             raise HTTPException(400, "Expected a JPEG binary message")
+        if preview:
+            # This isolated path ends before the AI/DB/Telegram pipeline is called.
+            # Keep only the latest bounded JPEG for the lifetime of this connection.
+            connection.preview_image = data
+            connection.preview_request_id = request_id
+            connection.finish("completed", image_bytes=len(data))
+            await send_result(connection, {
+                "type": "capture_result", "request_id": request_id,
+                "status": "completed", "mode": "preview", "image_bytes": len(data),
+            })
+            return
         try:
             await connection.send({"type": "processing", "request_id": request_id})
         except (WebSocketDisconnect, RuntimeError, OSError):

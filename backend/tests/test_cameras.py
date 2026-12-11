@@ -82,6 +82,69 @@ def test_busy_capture_and_device_error_allow_retry(db):
         assert ws.receive_json()["request_id"] != command["request_id"]
 
 
+def test_preview_returns_exact_jpeg_without_ai_db_or_telegram(db, vision, monkeypatch):
+    from sqlalchemy import func, select
+    from app.models import Snapshot
+
+    async def forbidden_pipeline(*args, **kwargs):
+        raise AssertionError("Preview must not invoke the parking/AI/Telegram pipeline")
+
+    monkeypatch.setattr(cameras, "process_parking_image", forbidden_pipeline)
+    monkeypatch.setattr(parking.telegram, "send_many", forbidden_pipeline)
+    with TestClient(app) as client:
+        with client.websocket_connect(WS, headers=HEADERS) as ws:
+            ws.receive_json()
+            assert client.get('/api/cameras/garage-1/preview.jpg?request_id=missing', headers=HEADERS).status_code == 404
+            r = client.post('/api/cameras/garage-1/preview', headers=HEADERS)
+            assert r.status_code == 202
+            request_id = r.json()['request_id']
+            assert r.json()['mode'] == 'preview'
+            command = ws.receive_json()
+            assert command['type'] == 'capture' and command['mode'] == 'preview'
+            assert client.post(CAPTURE, headers=HEADERS).status_code == 409
+            ws.send_bytes(JPEG)
+            result = ws.receive_json()
+            assert result == {'type': 'capture_result', 'request_id': request_id,
+                              'status': 'completed', 'mode': 'preview', 'image_bytes': len(JPEG)}
+            path = f'/api/cameras/garage-1/preview.jpg?request_id={request_id}'
+            assert client.get(path).status_code == 401
+            image = client.get(path, headers=HEADERS)
+            assert image.status_code == 200 and image.content == JPEG
+            assert image.headers['content-type'] == 'image/jpeg'
+            assert image.headers['cache-control'] == 'no-store'
+            assert client.get('/api/cameras/garage-1/preview.jpg?request_id=stale', headers=HEADERS).status_code == 409
+            assert not vision
+            assert db.scalar(select(func.count()).select_from(Snapshot)) == 0
+            assert client.get('/api/sessions').json() == []
+        assert client.get(path, headers=HEADERS).status_code == 404
+
+
+def test_preview_failure_does_not_return_an_old_image(db, monkeypatch):
+    async def forbidden_pipeline(*args, **kwargs):
+        raise AssertionError('Preview must not invoke production processing')
+
+    monkeypatch.setattr(cameras, 'process_parking_image', forbidden_pipeline)
+    with TestClient(app) as client, client.websocket_connect(WS, headers=HEADERS) as ws:
+        ws.receive_json()
+        first = client.post('/api/cameras/garage-1/preview', headers=HEADERS).json()['request_id']
+        ws.receive_json()
+        ws.send_bytes(JPEG)
+        assert ws.receive_json()['status'] == 'completed'
+        second = client.post('/api/cameras/garage-1/preview', headers=HEADERS).json()['request_id']
+        ws.receive_json()
+        ws.send_bytes(b'not a jpeg')
+        assert ws.receive_json()['code'] == 'invalid_image'
+        assert client.get(f'/api/cameras/garage-1/preview.jpg?request_id={second}', headers=HEADERS).status_code == 409
+        # Only an explicit request for the older ID can retrieve the older JPEG.
+        assert client.get(f'/api/cameras/garage-1/preview.jpg?request_id={first}', headers=HEADERS).content == JPEG
+
+
+@pytest.mark.parametrize('headers', [{}, {'X-Camera-Token': 'incorrect'}])
+def test_preview_trigger_requires_authentication(db, headers):
+    with TestClient(app) as client:
+        assert client.post('/api/cameras/garage-1/preview', headers=headers).status_code == 401
+
+
 def test_processing_stays_busy_until_committed(db, vision, monkeypatch):
     release = asyncio.Event()
     original = cameras.process_parking_image

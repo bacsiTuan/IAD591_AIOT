@@ -99,6 +99,8 @@ If the dashboard runs on a different address, add it to `CORS_ORIGINS` in `backe
 | WS | `/api/cameras/{device_id}/ws` | authenticated ESP32 connection; receives capture commands and sends binary JPEGs |
 | GET | `/api/cameras` | connected cameras and latest capture result; requires `X-Camera-Token` |
 | POST | `/api/cameras/{device_id}/capture` | push one capture command (202); requires `X-Camera-Token` |
+| POST | `/api/cameras/{device_id}/preview` | test JPEG upload to RAM only (202), without AI/parking writes/Telegram; requires `X-Camera-Token` |
+| GET | `/api/cameras/{device_id}/preview.jpg?request_id=...` | download that test JPEG; requires `X-Camera-Token` and matching request ID |
 
 ### `POST /api/parking/check`
 
