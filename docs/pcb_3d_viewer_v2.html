@@ -3,67 +3,105 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <title>PCB 3D Viewer v2 · ESP32-S3 Smart Parking</title>
   <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111a2e;
+      --border: #334155;
+      --card-border: #1e293b;
+      --foreground: #e2e8f0;
+      --muted-foreground: #94a3b8;
+      --primary: #38bdf8;
+      --primary-foreground: #0b1120;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--foreground);
+      font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    .toolbar, .footer {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 10px 16px;
+    }
+    .toolbar { border-bottom: 1px solid var(--card-border); }
+    .group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .ctrl-btn {
+      font: 500 13px/1 inherit; font-family: inherit;
+      padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border);
+      cursor: pointer;
       transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
     }
+    .ctrl-btn.icon { font-weight: 700; min-width: 32px; padding: 7px 0; }
     .ctrl-btn[data-active="true"] {
-      background-color: var(--primary);
-      color: var(--primary-foreground);
-      border-color: var(--primary);
+      background-color: var(--primary); color: var(--primary-foreground); border-color: var(--primary);
     }
-    .ctrl-btn[data-active="false"] {
-      background-color: transparent;
-      color: var(--muted-foreground);
-      border-color: var(--border);
+    .ctrl-btn[data-active="false"] { background-color: transparent; color: var(--muted-foreground); }
+    .ctrl-btn[data-active="false"]:hover { color: var(--foreground); background-color: var(--card); }
+    .lang-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    .lang-switch .ctrl-btn { border: 0; border-radius: 0; padding: 7px 10px; font-weight: 700; }
+    .readout { font: 12px ui-monospace, Menlo, Consolas, monospace; color: var(--muted-foreground); padding-left: 4px; }
+    .stage { flex: 1; min-height: 0; padding: 12px 16px 0; }
+    .viewport {
+      position: relative; width: 100%; height: 100%;
+      border-radius: 12px; overflow: hidden; border: 1px solid var(--card-border);
     }
-    .ctrl-btn[data-active="false"]:hover {
-      color: var(--foreground);
-      background-color: var(--card);
+    #pcb3d { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+    #pcb3d:active { cursor: grabbing; }
+    .pill {
+      pointer-events: none; position: absolute; top: 12px; left: 12px;
+      padding: 4px 10px; border-radius: 6px; font-size: 13px; font-weight: 600;
+      background: rgba(15,23,42,0.8); border: 1px solid #475569; color: #f1f5f9;
     }
-    #pcb3d {
-      touch-action: none;
-      cursor: grab;
-      display: block;
+    .drag-hint {
+      pointer-events: none; position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+      font-size: 12px; color: #94a3b8; background: rgba(15,23,42,0.6); padding: 4px 10px; border-radius: 999px;
     }
-    #pcb3d:active {
-      cursor: grabbing;
-    }
+    .footer { font-size: 13px; color: var(--muted-foreground); padding-top: 10px; padding-bottom: 12px; }
+    .footer strong { color: var(--foreground); }
+    .footer .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
   </style>
 </head>
-<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
-  <div class="py-1 space-y-1.5 min-w-0">
-    <!-- Single compact control row -->
-    <div class="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-[var(--card-border)]">
-      <div class="flex items-center gap-1 overflow-x-auto whitespace-nowrap">
-        <button class="ctrl-btn px-2 py-1 rounded-md border text-xs font-medium cursor-pointer" data-active="true" id="btn-iso" onclick="setPreset('iso')">Góc 3D v2</button>
-        <button class="ctrl-btn px-2 py-1 rounded-md border text-xs font-medium cursor-pointer" data-active="false" id="btn-pwr" onclick="setPreset('pwr')">Soi khu Nguồn &amp; Diode</button>
-        <button class="ctrl-btn px-2 py-1 rounded-md border text-xs font-medium cursor-pointer" data-active="false" id="btn-bot" onclick="setPreset('bot')">Lật mặt đồng</button>
-        <button class="ctrl-btn px-2 py-1 rounded-md border text-xs font-medium cursor-pointer" data-active="false" id="btn-lift" onclick="toggleLift()">Nhấc ESP32</button>
-        <button class="ctrl-btn px-2 py-1 rounded-md border text-xs font-medium cursor-pointer" data-active="false" id="btn-spin" onclick="toggleSpin()">Tự xoay</button>
-      </div>
-      <div class="flex items-center gap-1 whitespace-nowrap">
-        <button class="ctrl-btn px-2 py-0.5 rounded-md border text-xs font-bold cursor-pointer" data-active="false" onclick="zoomBy(1.18)" title="Phóng to">+</button>
-        <button class="ctrl-btn px-2 py-0.5 rounded-md border text-xs font-bold cursor-pointer" data-active="false" onclick="zoomBy(0.85)" title="Thu nhỏ">−</button>
-        <span id="angle-readout" class="text-xs font-mono text-[var(--muted-foreground)] pl-1">Yaw 36° · Pitch 52°</span>
+<body>
+  <header class="toolbar">
+    <div class="group">
+      <button class="ctrl-btn" data-active="true" id="btn-iso" onclick="setPreset('iso')" data-i18n="iso"></button>
+      <button class="ctrl-btn" data-active="false" id="btn-pwr" onclick="setPreset('pwr')" data-i18n="pwr"></button>
+      <button class="ctrl-btn" data-active="false" id="btn-bot" onclick="setPreset('bot')" data-i18n="bot"></button>
+      <button class="ctrl-btn" data-active="false" id="btn-lift" onclick="toggleLift()" data-i18n="lift"></button>
+      <button class="ctrl-btn" data-active="false" id="btn-spin" onclick="toggleSpin()" data-i18n="spin"></button>
+    </div>
+    <div class="group">
+      <button class="ctrl-btn icon" data-active="false" onclick="zoomBy(1.18)" data-i18n-title="zoomIn">+</button>
+      <button class="ctrl-btn icon" data-active="false" onclick="zoomBy(0.85)" data-i18n-title="zoomOut">−</button>
+      <span id="angle-readout" class="readout">Yaw 36° · Pitch 52°</span>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button class="ctrl-btn" id="lang-vi" data-active="true" onclick="setLang('vi')">VI</button>
+        <button class="ctrl-btn" id="lang-en" data-active="false" onclick="setLang('en')">EN</button>
       </div>
     </div>
+  </header>
 
-    <!-- 3D Canvas Viewport -->
-    <div class="w-full relative rounded-lg overflow-hidden border border-[var(--card-border)]">
-      <canvas id="pcb3d" class="w-full" style="height: 368px;"></canvas>
-      <div id="side-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-semibold bg-slate-900/80 border border-slate-600 text-slate-100">
-        Mặt trên v2 (Domino mép trái + Diode 1N5822 + MQ-2/DS18B20/Ngập)
-      </div>
+  <main class="stage">
+    <div class="viewport" id="viewport">
+      <canvas id="pcb3d"></canvas>
+      <div id="side-pill" class="pill"></div>
+      <div class="drag-hint" data-i18n="drag"></div>
     </div>
+  </main>
 
-    <!-- Bottom hint -->
-    <div class="text-xs text-[var(--muted-foreground)] flex flex-wrap items-center justify-between gap-2">
-      <span>Bấm <strong>Soi khu Nguồn &amp; Diode</strong> để nhìn cận cảnh Domino mép trái, tụ 1000µF cách 12mm và chiều vạch bạc 1N5822.</span>
-      <span class="font-mono">90 × 72 mm · v2</span>
-    </div>
-  </div>
+  <footer class="footer">
+    <span data-i18n-html="hint"></span>
+    <span class="mono">90 × 72 mm · v2</span>
+  </footer>
 
   <script>
     // =========================================================================
@@ -114,12 +152,54 @@
 
     const HOLES_MM = [[3.2, 3.2], [86.8, 3.2], [3.2, 68.8], [86.8, 68.8]];
 
+    // =========================================================================
+    // BILINGUAL TEXT (VI / EN)
+    // =========================================================================
+    const I18N = {
+      vi: {
+        iso: 'Góc 3D v2', pwr: 'Soi khu Nguồn & Diode', bot: 'Lật mặt đồng', lift: 'Nhấc ESP32', spin: 'Tự xoay',
+        zoomIn: 'Phóng to', zoomOut: 'Thu nhỏ',
+        drag: 'Kéo để xoay · Cuộn chuột để phóng to/thu nhỏ',
+        hint: 'Bấm <strong>Soi khu Nguồn &amp; Diode</strong> để nhìn cận cảnh Domino mép trái, tụ 1000µF cách 12mm và chiều vạch bạc 1N5822.',
+        pillTop: 'Mặt trên v2 (Domino mép trái + 1N5822 + MQ-2/DS18B20/Ngập)',
+        pillLift: 'Mặt trên v2 (Đã nhấc ESP32)',
+        pillBot: 'Mặt dưới v2 (Mạch đồng & Mối hàn)',
+        lblDomino: '◀ Domino 5V 3A', lblShifter: 'Level Shifter', lblDsFlood: 'DS18B20 · Ngập'
+      },
+      en: {
+        iso: '3D view v2', pwr: 'Inspect Power & Diode', bot: 'Flip to copper side', lift: 'Lift ESP32', spin: 'Auto-rotate',
+        zoomIn: 'Zoom in', zoomOut: 'Zoom out',
+        drag: 'Drag to rotate · Scroll to zoom',
+        hint: 'Click <strong>Inspect Power &amp; Diode</strong> for a close-up of the left-edge screw terminal, the 1000µF capacitor 12mm away, and the 1N5822 silver-band orientation.',
+        pillTop: 'Top side v2 (left-edge terminal + 1N5822 + MQ-2/DS18B20/Flood)',
+        pillLift: 'Top side v2 (ESP32 lifted)',
+        pillBot: 'Bottom side v2 (copper traces & solder joints)',
+        lblDomino: '◀ Terminal 5V 3A', lblShifter: 'Level Shifter', lblDsFlood: 'DS18B20 · Flood'
+      }
+    };
+    let lang = 'vi';
+    try { const saved = localStorage.getItem('pcbViewerLang'); if (saved === 'en' || saved === 'vi') lang = saved; } catch (e) {}
+    const t = key => I18N[lang][key];
+    function setLang(l) {
+      lang = l;
+      try { localStorage.setItem('pcbViewerLang', l); } catch (e) {}
+      document.documentElement.lang = l;
+      document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+      document.querySelectorAll('[data-i18n-html]').forEach(el => { el.innerHTML = t(el.dataset.i18nHtml); });
+      document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
+      document.getElementById('lang-vi').dataset.active = String(l === 'vi');
+      document.getElementById('lang-en').dataset.active = String(l === 'en');
+    }
+
     const canvas = document.getElementById('pcb3d');
     const ctx = canvas.getContext('2d');
 
     let yaw = 0.62, pitch = 0.90;
     let targetYaw = yaw, targetPitch = pitch;
-    let zoom = 5.1, targetZoom = 5.1;
+    // zoom = zoomMul * fitZoom; fitZoom is recomputed from the canvas size so the board always fills the view
+    let fitZoom = 5.1, zoom = 5.1;
+    let zoomMul = 1, targetZoomMul = 1;
+    // pan is stored in board millimetres so presets look the same at any screen size
     let panX = 0, panY = 0, targetPanX = 0, targetPanY = 0;
     let espLift = 0, targetLift = 0;
     let autoSpin = false, dragging = false, lastX = 0, lastY = 0;
@@ -145,7 +225,7 @@
     }
     function projectCam(c) {
       const s = (zoom * CAM_D) / Math.max(40, CAM_D - c[2]);
-      return [cxMid + panX + c[0] * s, cyMid + panY + c[1] * s, c[2], s];
+      return [cxMid + (panX + c[0]) * s, cyMid + (panY + c[1]) * s, c[2], s];
     }
     function proj(x, y, z) { return projectCam(toCam(x, y, z)); }
 
@@ -237,7 +317,8 @@
     function addLabel3D(list, x, y, z, text, color, sizePx = 12, zBias = 1.8) {
       const cp = toCam(x, y, z);
       const sp = projectCam(cp);
-      list.push({ type: 'label', z: cp[2] + zBias, x: sp[0], y: sp[1], text, color, sizePx });
+      const px = Math.round(Math.min(17, Math.max(12, sizePx * fitZoom / 7.5)));
+      list.push({ type: 'label', z: cp[2] + zBias, x: sp[0], y: sp[1], text, color, sizePx: px });
     }
 
     function drawList(list) {
@@ -265,9 +346,10 @@
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillStyle = 'rgba(15,23,42,0.78)';
-          const w = ctx.measureText(item.text).width + 8;
+          const w = ctx.measureText(item.text).width + item.sizePx * 0.75;
+          const h = item.sizePx + 6;
           ctx.beginPath();
-          ctx.roundRect(item.x - w/2, item.y - 8.5, w, 17, 4);
+          ctx.roundRect(item.x - w/2, item.y - h/2, w, h, 4);
           ctx.fill();
           ctx.fillStyle = item.color;
           ctx.fillText(item.text, item.x, item.y + 0.5);
@@ -409,13 +491,13 @@
       // Labels
       if (Math.cos(pitch) >= 0.1) {
         addLabel3D(L, toX(62.5), toY(27.7), ez + 15.8, 'ESP32-S3 + OV3660', '#f8fafc', 12);
-        addLabel3D(L, toX(3.5), toY(40.5), Z0 + 13.5, '◀ Domino 5V 3A', '#86efac', 12);
+        addLabel3D(L, toX(3.5), toY(40.5), Z0 + 13.5, t('lblDomino'), '#86efac', 12);
         addLabel3D(L, toX(17.5), toY(40.5), Z0 + 16.0, '1000µF', '#fde68a', 12);
         addLabel3D(L, toX(14.0), toY(19.0), Z0 + 8.5, '1N5822', '#fbbf24', 12);
-        addLabel3D(L, toX(38.0), toY(51.5), Z0 + 8.5, 'Level Shifter', '#93c5fd', 12);
+        addLabel3D(L, toX(38.0), toY(51.5), Z0 + 8.5, t('lblShifter'), '#93c5fd', 12);
         addLabel3D(L, toX(24.0), toY(6.0), Z0 + 11.2, 'Servo', '#5eead4', 12);
         addLabel3D(L, toX(35.4), toY(64.5), Z0 + 11.0, 'LCD', '#86efac', 12);
-        addLabel3D(L, toX(57.5), toY(64.5), Z0 + 11.0, 'DS18B20 · Ngập', '#6ee7b7', 12);
+        addLabel3D(L, toX(57.5), toY(64.5), Z0 + 11.0, t('lblDsFlood'), '#6ee7b7', 12);
         addLabel3D(L, toX(78.0), toY(64.5), Z0 + 11.0, 'MQ-2 (5V)', '#fca5a5', 12);
       }
       return L;
@@ -521,7 +603,9 @@
       canvas.height = Math.max(300, Math.round(rect.height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       cxMid = rect.width / 2;
-      cyMid = rect.height / 2 + 8;
+      cyMid = rect.height / 2 - rect.height * 0.03;
+      // Board + components at the default angle span roughly 118 × 88 mm on screen
+      fitZoom = Math.max(2, Math.min(rect.width * 0.84 / 118, rect.height * 0.84 / 88));
     }
 
     function draw() {
@@ -543,15 +627,16 @@
       const pDeg = Math.round(pitch * 180 / Math.PI);
       document.getElementById('angle-readout').textContent = `Yaw ${yDeg}° · Pitch ${pDeg}°`;
       document.getElementById('side-pill').textContent = viewingTop
-        ? (espLift > 2 ? 'Mặt trên v2 (Đã nhấc ESP32)' : 'Mặt trên v2 (Domino mép trái + 1N5822 + MQ-2/DS18B20/Ngập)')
-        : 'Mặt dưới v2 (Mạch đồng & Mối hàn)';
+        ? (espLift > 2 ? t('pillLift') : t('pillTop'))
+        : t('pillBot');
     }
 
     function tick() {
       if (autoSpin && !dragging) targetYaw += 0.012;
       yaw += (targetYaw - yaw) * 0.18;
       pitch += (targetPitch - pitch) * 0.18;
-      zoom += (targetZoom - zoom) * 0.18;
+      zoomMul += (targetZoomMul - zoomMul) * 0.18;
+      zoom = zoomMul * fitZoom;
       panX += (targetPanX - panX) * 0.18;
       panY += (targetPanY - panY) * 0.18;
       espLift += (targetLift - espLift) * 0.16;
@@ -576,20 +661,20 @@
     canvas.addEventListener('pointercancel', () => { dragging = false; });
     canvas.addEventListener('wheel', e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.1 : 0.91); }, { passive: false });
 
-    function zoomBy(f) { targetZoom = Math.min(12.0, Math.max(2.6, targetZoom * f)); }
+    function zoomBy(f) { targetZoomMul = Math.min(2.6, Math.max(0.45, targetZoomMul * f)); }
     function setActivePreset(id) {
       ['btn-iso', 'btn-pwr', 'btn-bot'].forEach(b => document.getElementById(b).dataset.active = String(b === id));
     }
     function setPreset(name) {
       autoSpin = false; document.getElementById('btn-spin').dataset.active = 'false';
       if (name === 'iso') {
-        targetYaw = 0.62; targetPitch = 0.90; targetZoom = 5.1; targetPanX = 0; targetPanY = 0;
+        targetYaw = 0.62; targetPitch = 0.90; targetZoomMul = 1.0; targetPanX = 0; targetPanY = 0;
         setActivePreset('btn-iso');
       } else if (name === 'pwr') {
-        targetYaw = 0.42; targetPitch = 0.72; targetZoom = 8.4; targetPanX = 165; targetPanY = 30;
+        targetYaw = 0.42; targetPitch = 0.72; targetZoomMul = 1.75; targetPanX = 31; targetPanY = 16;
         setActivePreset('btn-pwr');
       } else if (name === 'bot') {
-        targetYaw = 0.0; targetPitch = Math.PI - 0.02; targetZoom = 4.9; targetPanX = 0; targetPanY = 0;
+        targetYaw = 0.0; targetPitch = Math.PI - 0.02; targetZoomMul = 1.1; targetPanX = 0; targetPanY = 0;
         setActivePreset('btn-bot');
       }
     }
@@ -598,6 +683,8 @@
 
     window.addEventListener('resize', resize);
     window.addEventListener('themechange', draw);
+    if (window.ResizeObserver) new ResizeObserver(resize).observe(document.getElementById('viewport'));
+    setLang(lang);
     resize();
     tick();
   </script>
