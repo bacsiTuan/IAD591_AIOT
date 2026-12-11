@@ -1,11 +1,12 @@
 /* ESP32-S3 N16R8: server command -> fresh JPEG -> same authenticated WS/WSS socket.
  * Arduino IDE: ESP32S3 Dev Module, Flash 16 MB, OPI PSRAM, USB CDC On Boot enabled.
- * Libraries: WebSockets by Markus Sattler (Links2004), ArduinoJson 7.
+ * Libraries: WebSockets by Markus Sattler (Links2004), ArduinoJson 7, WiFiManager.
  * Setup, protocol and TLS: ../../../docs/camera-websocket.md
  */
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <WiFi.h>
+#include <WiFiManager.h>
 #include <WebSocketsClient.h>
 #include <time.h>
 #include "esp_camera.h"
@@ -21,6 +22,12 @@
 #endif
 
 WebSocketsClient webSocket;
+WiFiManager wifiManager;
+char wifiSetupName[32];
+constexpr char WIFI_SETUP_PASSWORD[] = "parking123";
+constexpr uint8_t WIFI_SETUP_BUTTON = 0;  // BOOT on the ESP32-S3 carrier.
+constexpr uint32_t WIFI_SETUP_HOLD_MS = 3000;
+constexpr uint32_t WIFI_FALLBACK_MS = 30000;
 String authHeaders;
 String socketPath;
 String activeRequest;
@@ -29,7 +36,94 @@ bool configured = false;
 bool socketStarted = false;
 uint32_t lastHeartbeat = 0;
 uint32_t lastWifiRetry = 0;
+uint32_t wifiDisconnectedAt = 0;
+uint32_t wifiButtonPressedAt = 0;
+bool wifiWasConnected = false;
+bool wifiButtonPressed = false;
+bool wifiButtonHandled = false;
+bool manualWifiPortal = false;
 size_t maxImageBytes = 10U * 1024U * 1024U;
+
+void printWifiPortal(WiFiManager *) {
+  Serial.printf("Wi-Fi setup AP: %s | Password: %s\n", wifiSetupName, WIFI_SETUP_PASSWORD);
+  Serial.println("Connect a phone/laptop, then open http://192.168.4.1 and choose Configure WiFi.");
+}
+
+void openWifiPortal(bool manually) {
+  if (wifiManager.getConfigPortalActive()) return;
+  manualWifiPortal = manually;
+  wifiManager.startConfigPortal(wifiSetupName, WIFI_SETUP_PASSWORD);
+}
+
+void setupWifiPortal() {
+  pinMode(WIFI_SETUP_BUTTON, INPUT_PULLUP);
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
+  snprintf(wifiSetupName, sizeof(wifiSetupName), "ParkingCam-Setup-%06X",
+           static_cast<unsigned>(ESP.getEfuseMac() & 0xFFFFFF));
+  wifiManager.setDebugOutput(false);  // Do not log saved router credentials.
+  wifiManager.setTitle("Parking Camera Wi-Fi");
+  wifiManager.setConfigPortalBlocking(false);
+  wifiManager.setConfigPortalTimeout(0);  // Stay available until configured.
+  wifiManager.setConnectTimeout(15);
+  wifiManager.setSaveConnectTimeout(15);
+  wifiManager.setAPCallback(printWifiPortal);
+  Serial.println("Trying saved Wi-Fi. Hold BOOT for 3 seconds while running to change networks.");
+  // Connects with NVS credentials, or opens a nonblocking AP portal on failure.
+  wifiManager.autoConnect(wifiSetupName, WIFI_SETUP_PASSWORD);
+  wifiDisconnectedAt = millis();
+}
+
+void processWifiPortal() {
+  const uint32_t now = millis();
+  if (digitalRead(WIFI_SETUP_BUTTON) == LOW) {
+    if (!wifiButtonPressed) {
+      wifiButtonPressed = true;
+      wifiButtonPressedAt = now;
+    }
+    if (!wifiButtonHandled && now - wifiButtonPressedAt >= WIFI_SETUP_HOLD_MS) {
+      wifiButtonHandled = true;
+      openWifiPortal(true);
+    }
+  } else {
+    wifiButtonPressed = false;
+    wifiButtonHandled = false;
+  }
+  wifiManager.process();  // Serve DNS/HTTP while the main application keeps running.
+  if (!wifiManager.getConfigPortalActive()) manualWifiPortal = false;
+
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!wifiWasConnected) {
+      if (wifiManager.getConfigPortalActive() && !manualWifiPortal) wifiManager.stopConfigPortal();
+      Serial.print("Wi-Fi connected. IP: "); Serial.println(WiFi.localIP());
+      WiFi.setSleep(false);
+      if (WS_TLS) configTime(0, 0, "pool.ntp.org", "time.google.com");
+    }
+    wifiWasConnected = true;
+    wifiDisconnectedAt = now;
+    return;
+  }
+  if (wifiWasConnected) {
+    wifiWasConnected = false;
+    wifiDisconnectedAt = now;
+    if (socketStarted) webSocket.disconnect();
+    Serial.println("Wi-Fi lost. Retrying; setup AP opens after 30 seconds offline.");
+  }
+  if (!wifiManager.getConfigPortalActive() && now - wifiDisconnectedAt >= WIFI_FALLBACK_MS) {
+    openWifiPortal(false);
+  }
+  // WiFiManager disables STA for a stable setup AP when the old network is absent.
+  // Retry saved credentials when nobody is using the automatic portal, so a router
+  // outage can recover without requiring the user to configure the same Wi-Fi again.
+  const bool canRetry = !wifiManager.getConfigPortalActive()
+                       || (!manualWifiPortal && WiFi.softAPgetStationNum() == 0);
+  if (canRetry && wifiManager.getWiFiIsSaved() && now - lastWifiRetry >= 15000) {
+    lastWifiRetry = now;
+    WiFi.enableSTA(true);
+    WiFi.reconnect();
+  }
+}
 
 void sendDeviceMessage(const char *type, const String &requestId) {
   JsonDocument message;
@@ -130,32 +224,26 @@ void captureAndSend() {
 void setup() {
   Serial.begin(115200);
   delay(500);
-  if (!WIFI_SSID[0] || !CAMERA_WS_TOKEN[0] || (WS_TLS && strlen(WS_ROOT_CA) < 100)) {
-    Serial.println("Fill Wi-Fi, CAMERA_WS_TOKEN and trusted root CA in config.h first.");
+  // Keep Wi-Fi setup accessible even if the camera or server configuration is invalid.
+  setupWifiPortal();
+  if (!CAMERA_WS_TOKEN[0] || (WS_TLS && strlen(WS_ROOT_CA) < 100)) {
+    Serial.println("Fill CAMERA_WS_TOKEN and trusted root CA in config.h first.");
     return;
   }
   if (!initCamera()) return;
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  if (WS_TLS) configTime(0, 0, "pool.ntp.org", "time.google.com");
   authHeaders = String("X-Camera-Token: ") + CAMERA_WS_TOKEN + "\r\n";
   socketPath = String(WS_BASE_PATH) + "/api/cameras/" + CAMERA_ID + "/ws";
   webSocket.onEvent(onSocketEvent);
   webSocket.setReconnectInterval(5000);
   webSocket.enableHeartbeat(15000, 5000, 2);
   configured = true;
-  Serial.println("Camera initialized. Connecting to Wi-Fi; WSS also waits for NTP time.");
+  Serial.println("Camera initialized. Configure Wi-Fi if needed; WSS also waits for NTP time.");
 }
 
 void loop() {
-  if (!configured) { delay(1000); return; }
+  processWifiPortal();
+  if (!configured) { delay(5); return; }
   if (WiFi.status() != WL_CONNECTED) {
-    if (millis() - lastWifiRetry > 10000) {
-      lastWifiRetry = millis();
-      WiFi.reconnect();
-    }
     delay(10);
     return;
   }

@@ -95,22 +95,45 @@ all four slots. Separate garages would require extending the data model and prom
 
 Source: `firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino`.
 
-1. Copy `config.example.h` to `config.h` in the sketch folder. Fill in Wi-Fi and
+1. Copy `config.example.h` to `config.h` in the sketch folder. Fill in
    `CAMERA_WS_TOKEN`. The production host, port 443 and `/ai-iot` prefix are prefilled.
+   Router Wi-Fi is entered on the board's setup page, rather than in the sketch.
 2. The example includes the public **GTS Root R4** CA verified against the supplied
    DigitalOcean hostname. For another host, set `WS_ROOT_CA` to its trusted root CA
    in PEM form. TLS verifies the server; the sketch waits for NTP time before WSS.
    Do not use an insecure TLS bypass. If the host's issuer changes, update the CA.
 3. Arduino IDE: board **ESP32S3 Dev Module**, Flash **16 MB**, PSRAM **OPI PSRAM**,
    and USB CDC On Boot enabled for native USB. Install **WebSockets by Markus Sattler**
-   and **ArduinoJson 7** from Library Manager. Upload and open Serial Monitor at 115200.
+   and **ArduinoJson 7**, plus **WiFiManager by tzapu** (2.0.17) from Library Manager.
+   Upload and open Serial Monitor at 115200.
 4. The pin map matches the ESP32-S3-EYE reference used by the earlier test sketch.
    N16R8 specifies flash/PSRAM, not camera wiring: keep the pin map from your working
    camera test if your carrier is different. OV2640/OV3660/OV5640 are auto-detected by
    the ESP32 camera driver when correctly wired and supported by your installed core.
-5. Wait for `Server ready`, then call the POST trigger. Check Serial Monitor and the
+5. On first boot, connect your phone/laptop to **ParkingCam-Setup-XXXXXX**, password
+   **parking123**. Open **http://192.168.4.1** if the setup page does not open by itself.
+   Choose **Configure WiFi**, select a 2.4 GHz router with Internet, enter its password
+   and save. Credentials are stored on the ESP32 and reused after restart. The setup
+   AP closes after a successful save/connect. Accept staying connected to the setup
+   AP even if the phone says it has no Internet.
+6. To change networks, hold **BOOT (GPIO0) for 3 seconds while the sketch is running**,
+   then release and reconnect to the setup AP. Do not hold BOOT across reset/power-on:
+   that selects the chip's firmware download mode instead. The board also opens the
+   portal on startup if the saved network fails, or after 30 seconds offline during
+   operation. A successful connection closes an automatic fallback portal. Opening
+   setup does not erase the saved credentials; saving a network replaces them.
+   The automatic fallback also retries the saved network when no phone/laptop is
+   connected to its setup AP, so the camera can recover after a router outage.
+7. Wait for `Server ready`, then call the POST trigger. Check Serial Monitor and the
    normal web dashboard. Capture starts only for a `capture` command, not arbitrary
    incoming status or heartbeat messages.
+
+The portal uses [WiFiManager](https://github.com/tzapu/WiFiManager) in nonblocking
+mode so DNS/HTTP can be serviced alongside WebSocket polling. It remains available
+for Wi-Fi setup even if camera initialization fails. Changing Wi-Fi may interrupt
+the current socket; the camera reconnects automatically. The setup page changes
+router credentials only; server token and trusted CA stay in the ignored `config.h`.
+Legacy `WIFI_SSID` / `WIFI_PASSWORD` constants in an older `config.h` are no longer used.
 
 Alternatively, from `firmware/esp32_camera`, run `pio run -e esp32s3_camera` and
 `pio run -e esp32s3_camera -t upload`. The PlatformIO file pins the tested dependencies.

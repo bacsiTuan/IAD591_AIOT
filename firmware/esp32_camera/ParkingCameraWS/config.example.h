@@ -1,8 +1,7 @@
 #pragma once
 
 // Copy to config.h, which is ignored by Git. Only this device token goes on the ESP32.
-constexpr char WIFI_SSID[] = "";
-constexpr char WIFI_PASSWORD[] = "";
+// Router Wi-Fi is configured through the board's captive portal and saved in NVS.
 constexpr char CAMERA_WS_TOKEN[] = "";  // Same CAMERA_WS_TOKEN as the deployed backend.
 constexpr char CAMERA_ID[] = "garage-1";
 
