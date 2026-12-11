@@ -81,6 +81,9 @@ automatically retried, avoiding repeated AI charges and stale-frame replay.
 Send JSON `{"type":"ping"}` at least every 15 seconds; the server answers
 `{"type":"pong"}`. WebSocket protocol pings alone do not update application liveness.
 The ESP32 continues servicing its socket while waiting for AI analysis.
+The ESP32 uses JSON ping/pong as its liveness check and reconnects if no valid
+server JSON arrives for 45 seconds. Library-initiated protocol heartbeat timers
+are disabled; protocol pings from the server are still answered automatically.
 The server closes an idle device after `CAMERA_IDLE_TIMEOUT_SECONDS` (default 60).
 If no image arrives within `CAMERA_IMAGE_TIMEOUT_SECONDS` (default 30), it closes
 the socket; late frames cannot be assigned to a newer request. This deadline ends
@@ -102,8 +105,10 @@ Source: `firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino`.
    DigitalOcean hostname. For another host, set `WS_ROOT_CA` to its trusted root CA
    in PEM form. TLS verifies the server; the sketch waits for NTP time before WSS.
    Do not use an insecure TLS bypass. If the host's issuer changes, update the CA.
-3. Arduino IDE: board **ESP32S3 Dev Module**, Flash **16 MB**, PSRAM **OPI PSRAM**,
-   and USB CDC On Boot enabled for native USB. Install **WebSockets by Markus Sattler**
+3. Arduino IDE: board **ESP32S3 Dev Module**, Flash **16 MB**, Partition Scheme
+   **16M Flash (3MB APP/9.9MB FATFS)**, PSRAM **OPI PSRAM**, USB Mode **Hardware CDC
+   and JTAG**, **USB CDC On Boot: Enabled**, Upload Mode **UART0 / Hardware CDC**,
+   Upload Speed **115200** for initial bring-up. Install **WebSockets by Markus Sattler**
    and **ArduinoJson 7**, plus **WiFiManager by tzapu** (2.0.17) from Library Manager.
    Upload and open Serial Monitor at 115200.
 4. The pin map matches the ESP32-S3-EYE reference used by the earlier test sketch.
@@ -134,6 +139,11 @@ for Wi-Fi setup even if camera initialization fails. Changing Wi-Fi may interrup
 the current socket; the camera reconnects automatically. The setup page changes
 router credentials only; server token and trusted CA stay in the ignored `config.h`.
 Legacy `WIFI_SSID` / `WIFI_PASSWORD` constants in an older `config.h` are no longer used.
+
+If the device receives `ready` and immediately disconnects with close code 1002
+(`invalid opcode`), check the string passed to `setExtraHeaders()`: do not append
+a trailing CRLF. WebSockets 2.7.2 adds that separator itself; an extra blank line
+ends the HTTP upgrade headers early and leaves plain header text in the WS stream.
 
 Alternatively, from `firmware/esp32_camera`, run `pio run -e esp32s3_camera` and
 `pio run -e esp32s3_camera -t upload`. The PlatformIO file pins the tested dependencies.

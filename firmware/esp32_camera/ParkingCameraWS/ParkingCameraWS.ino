@@ -35,6 +35,7 @@ bool captureRequested = false;
 bool configured = false;
 bool socketStarted = false;
 uint32_t lastHeartbeat = 0;
+uint32_t lastServerMessage = 0;
 uint32_t lastWifiRetry = 0;
 uint32_t wifiDisconnectedAt = 0;
 uint32_t wifiButtonPressedAt = 0;
@@ -138,13 +139,18 @@ void onSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
   if (type == WStype_DISCONNECTED) {
     activeRequest = "";
     captureRequested = false;
-    Serial.println("WS disconnected; retrying automatically.");
+    Serial.printf("[%lu] WS disconnected (Wi-Fi=%d, RSSI=%d dBm)",
+                  millis(), WiFi.status(), WiFi.RSSI());
+    if (payload && length) Serial.printf(": %.*s", static_cast<int>(min(length, size_t(120))), payload);
+    Serial.println("; retrying automatically.");
   } else if (type == WStype_CONNECTED) {
     lastHeartbeat = millis();
-    Serial.println("WS connected.");
+    lastServerMessage = lastHeartbeat;
+    Serial.printf("[%lu] WS connected.\n", millis());
   } else if (type == WStype_TEXT) {
     JsonDocument message;
     if (deserializeJson(message, payload, length)) return;
+    lastServerMessage = millis();
     const char *kind = message["type"] | "";
     if (strcmp(kind, "ready") == 0) {
       maxImageBytes = message["max_image_bytes"] | maxImageBytes;
@@ -163,6 +169,8 @@ void onSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
     } else if (strcmp(kind, "processing") == 0) {
       Serial.println("JPEG received by server; AI analysis in progress.");
     }
+  } else if (type == WStype_ERROR) {
+    Serial.printf("[%lu] WS error event (%u bytes).\n", millis(), static_cast<unsigned>(length));
   }
 }
 
@@ -231,11 +239,12 @@ void setup() {
     return;
   }
   if (!initCamera()) return;
-  authHeaders = String("X-Camera-Token: ") + CAMERA_WS_TOKEN + "\r\n";
+  // setExtraHeaders() appends CRLF itself. A trailing CRLF here would end the
+  // HTTP headers early and make the remaining User-Agent header an invalid WS frame.
+  authHeaders = String("X-Camera-Token: ") + CAMERA_WS_TOKEN;
   socketPath = String(WS_BASE_PATH) + "/api/cameras/" + CAMERA_ID + "/ws";
   webSocket.onEvent(onSocketEvent);
   webSocket.setReconnectInterval(5000);
-  webSocket.enableHeartbeat(15000, 5000, 2);
   configured = true;
   Serial.println("Camera initialized. Configure Wi-Fi if needed; WSS also waits for NTP time.");
 }
@@ -252,13 +261,20 @@ void loop() {
     if (WS_TLS) webSocket.beginSslWithCA(WS_HOST, WS_PORT, socketPath.c_str(), WS_ROOT_CA, "");
     else webSocket.begin(WS_HOST, WS_PORT, socketPath.c_str(), "");
     webSocket.setExtraHeaders(authHeaders.c_str());
+    // Use the backend's JSON ping/pong heartbeat as the single liveness check;
+    // protocol pings from the server are still answered automatically.
+    webSocket.disableHeartbeat();
     socketStarted = true;
   }
   webSocket.loop();
   if (captureRequested && webSocket.isConnected()) captureAndSend();
   if (webSocket.isConnected() && millis() - lastHeartbeat > 15000) {
     lastHeartbeat = millis();
-    webSocket.sendTXT("{\"type\":\"ping\"}");
+    if (!webSocket.sendTXT("{\"type\":\"ping\"}")) webSocket.disconnect();
+  }
+  if (webSocket.isConnected() && millis() - lastServerMessage > 45000) {
+    Serial.println("No server reply for 45 seconds; reconnecting WS.");
+    webSocket.disconnect();
   }
   delay(2);
 }
