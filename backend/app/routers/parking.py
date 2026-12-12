@@ -12,6 +12,7 @@ from app.services.release import ReleaseResult, SlotAlreadyFree, release_slot
 from app.services.tracker import ScanResult, process_scan
 from app.services.vision import VisionError, analyze_image
 from app.services.layouts import get_layout
+from app.services.curbside import save_observation
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/parking", tags=["parking"])
@@ -50,6 +51,13 @@ async def process_parking_image(data: bytes, content_type: str | None) -> CheckR
     async with _scan_lock:
         if (await run_in_threadpool(get_layout))["version"] != layout["version"]:
             raise HTTPException(409, "Parking layout changed during analysis. Analyze a new photo with the updated layout.")
+        if layout.get("mode") == "curbside":
+            if "curbside" not in raw:
+                raise HTTPException(502, "Curbside analysis did not produce a valid observation")
+            observation = await run_in_threadpool(save_observation,layout,raw["curbside"],raw,data)
+            return CheckResponse(snapshot_id=None,mode="curbside",curbside=observation,
+                                 captured_at=observation["captured_at"],slots=[],
+                                 events={k:[] for k in ("entered","still_parked","left","blocked","cleared","unreadable")})
         result = await run_in_threadpool(_process, slots, raw)
 
     # Sent after the DB commit; a Telegram failure never loses parking data.
@@ -86,7 +94,10 @@ async def release_parking_slot(
     try:
         # Same lock as scans, so a release never interleaves with a scan being processed.
         async with _scan_lock:
-            if slot not in {s["slot"] for s in (await run_in_threadpool(get_layout))["slots"]}:
+            layout = await run_in_threadpool(get_layout)
+            if layout.get("mode") == "curbside":
+                raise HTTPException(409, "Curbside surveys have no fixed parking spaces to release")
+            if slot not in {s["slot"] for s in layout["slots"]}:
                 raise HTTPException(422, "Unknown parking space")
             result = await run_in_threadpool(_release, slot, reason)
     except SlotAlreadyFree as exc:

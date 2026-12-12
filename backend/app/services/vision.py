@@ -14,6 +14,7 @@ from openai import AsyncOpenAI, Timeout
 from app.config import SLOT_COUNT, get_settings
 from app.prompts import RESPONSE_SCHEMA, SYSTEM_PROMPT, USER_PROMPT
 from app.services.layouts import contains, get_layout
+from app.services.curbside import Detections, evaluate as evaluate_curbside
 
 log = logging.getLogger(__name__)
 
@@ -234,6 +235,31 @@ async def analyze_image(image_bytes: bytes, content_type: str | None) -> tuple[l
     annotated = None
     if layout["configured"]:
         system, text, schema, annotated, image_bytes = await run_in_threadpool(region_request, image_bytes, layout)
+    if layout.get("mode") == "curbside":
+        system = """You detect parallel parked vehicles and visible free roadway in ONE straight planar curbside strip.
+There are NO fixed parking bays. The first image is original; the second outlines the monitored strip in cyan.
+Return ground-contact footprints (four convex corners around the projected road footprint, in boundary order)
+for every car and blocking object overlapping the strip. Coordinates are normalized to the FULL original image.
+Do NOT report a vehicle-body image bounding box as a ground footprint. Ignore moving traffic outside the strip.
+Read only clearly visible front/rear license plates; use null when unreadable. Obstacle plates must be null.
+confidence is confidence in the object's ground footprint and presence, independent of plate readability.
+visibility must be partial if its front/rear extent is hidden, cut off or ambiguous. Never invent hidden extents.
+Use uncertain_regions for road that is hidden behind vehicles, trees, glare, buildings or outside the view.
+Mark coverage partial or unusable if you cannot establish visibility of all road in the strip.
+Never claim that hidden road is empty. A low street-level view with overlapping cars normally has partial coverage.
+Report cars, obstacles and uncertainty, NOT gap lengths; the server computes intervals and lengths geometrically.
+Do not assume real-world dimensions, parking legality, or that a visually empty interval is safe to park in."""
+        text = "Monitor this curbside ground strip. Corner order is end A left, end A right, end B right, end B left: " + json.dumps(layout["slots"][0]["points"])
+        wire = Detections.model_json_schema()
+        def array_schema(node):
+            if isinstance(node,dict):
+                if "prefixItems" in node:
+                    node.pop("prefixItems");node["items"]={"type":"number"}
+                for value in node.values():array_schema(value)
+            elif isinstance(node,list):
+                for value in node:array_schema(value)
+        array_schema(wire)
+        schema = {"name":"curbside_objects","strict":True,"schema":wire}
     mime = content_type if content_type and content_type.startswith("image/") else "image/jpeg"
     if layout["configured"]:
         mime = "image/jpeg"
@@ -271,4 +297,11 @@ async def analyze_image(image_bytes: bytes, content_type: str | None) -> tuple[l
     if layout["configured"]:
         raw["layout_version"] = layout["version"]
         raw["parking_regions"] = layout["slots"]
+    if layout.get("mode") == "curbside":
+        payload={k:v for k,v in raw.items() if k not in {"layout_version","parking_regions"}}
+        try:
+            raw["curbside"] = evaluate_curbside(payload,layout)
+        except (ValueError,TypeError,KeyError) as exc:
+            raise VisionError("AI returned invalid curbside footprints; previous results were kept") from exc
+        return [], raw
     return normalize_slots(raw, layout["slots"] if layout["configured"] else None), raw

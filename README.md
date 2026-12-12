@@ -119,6 +119,53 @@ other platforms (`npx playwright install chromium` if needed).
 
 ## API
 
+### Unmarked curbside gap surveys
+
+In **Parking area**, select **Curbside · find free gaps**. Load a fixed-camera photo
+and draw one straight, planar curb strip in this order: **A-left → A-right → B-right
+→ B-left**. A and B are the two ends along the curb; the first/last edges span the
+parking width. This is one monitored road region, not a collection of fixed bays.
+The mode appears once the backend supports it. Release any active fixed-bay sessions
+before switching modes; saving a different mode does not close or bill them.
+
+Optionally enter the measured ground length from A to B. With calibration, the server
+uses a projective transform to rectify the strip into normalized ground coordinates.
+For each detected car or blocking object's ground footprint it projects a longitudinal
+interval, merges overlapping intervals, removes explicitly hidden/uncertain road and
+finds the remaining gaps. Gap length is `(end - start) * measured curb length`.
+A potential fit requires `vehicle_length_m + 2 * clearance_m` (defaults 4.5 m + 2 ×
+0.5 m). End-of-strip gaps can be excluded. Capacity is a conservative length-only
+estimate, using that same full allowance per vehicle. No measured length means
+percentages only: metres, suitability and capacity are null, never inferred from
+assumed car sizes or image pixels.
+
+Use **Test camera → Analyze AI**, or send a photo through Postman to the existing
+`POST /api/parking/check`. Normal WebSocket analysis captures use the same mode.
+AI supplies vehicle/obstacle ground footprints, confidence and road visibility;
+the server computes the gaps. Fully/partly hidden vehicle extents and low-confidence
+footprints conservatively make the strip uncertain. Partial coverage without explicit
+uncertainty regions also withholds free-gap claims. Invalid geometry/provider failures
+keep the previous result. A layout revision change during analysis rejects the scan.
+
+Overview shows the exact analyzed image with vehicle/gap/uncertainty overlays, a gap
+table, and a rectified 3D strip with cars, obstacles and candidate gaps. The latest
+observation and its JPEG survive reload/restart; each successful survey replaces the
+previous one. Changing calibration invalidates the old observation. The image API is
+`GET /api/parking/curbside/image.jpg?analysis_id=...`, protected by `X-Camera-Token`
+and a matching active layout revision. The local proxy keeps that token server-side.
+
+Curbside responses use `mode: "curbside"`, `snapshot_id: null`, `slots: []`, empty
+fixed-bay events, and a `curbside` observation. `GET /api/parking/status` returns the
+same observation, plus detected-vehicle / suitable-gap / uncertainty counts. Gap surveys
+do not modify fixed-bay snapshots, sessions, billing or Telegram notifications. The
+existing fixed-space mode continues to track parking sessions normally.
+
+This is an image-based estimate: a clear view of the road is necessary. Four-corner
+calibration assumes one straight planar strip, a fixed camera and correct ground
+measurements; it cannot recover occluded road or infer surveyed geometry from one
+photo. Suitability compares longitudinal length, not steering clearance. Backend
+startup adds nullable `parking_layouts.settings` and creates `curbside_observations`.
+
 ### Parking area calibration
 
 Open **Parking area** (`/configuration`) in the local dashboard. Use the latest saved

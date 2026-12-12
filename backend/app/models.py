@@ -20,6 +20,7 @@ class ParkingLayout(Base):
     name: Mapped[str] = mapped_column(String(100))
     device_id: Mapped[str] = mapped_column(String(64))
     slots: Mapped[list] = mapped_column(JSON)
+    settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     image_width: Mapped[int] = mapped_column(Integer)
     image_height: Mapped[int] = mapped_column(Integer)
     image: Mapped[bytes] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql"))
@@ -38,6 +39,19 @@ class CameraImage(Base):
     source: Mapped[str] = mapped_column(String(16))
     # Plain MySQL BLOB is limited to 64 KiB; camera uploads allow up to 10 MiB.
     jpeg: Mapped[bytes] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql"))
+
+
+class CurbsideObservation(Base):
+    """One latest gap observation, independent of fixed-bay billing and sessions."""
+
+    __tablename__ = "curbside_observations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    analysis_id: Mapped[str] = mapped_column(String(32))
+    layout_version: Mapped[str] = mapped_column(String(32))
+    captured_at: Mapped[datetime] = mapped_column(DateTime)
+    result: Mapped[dict] = mapped_column(JSON)
+    raw: Mapped[dict] = mapped_column(JSON)
+    image: Mapped[bytes] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql"))
 
 
 class Snapshot(Base):

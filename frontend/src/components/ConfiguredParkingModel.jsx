@@ -4,6 +4,7 @@ import { slotKind } from "../three/parkingGeometry.js";
 import "./ConfiguredParkingModel.css";
 
 function statusLabel(slot) {
+  if (slot.status_label) return slot.status_label;
   return slot.occupied == null ? "Awaiting analysis" : slot.occupied ? slot.plate || "Plate unreadable" : slot.blocker ? "Blocked" : "Available";
 }
 
@@ -14,9 +15,9 @@ function FlatMap({ slots, layout, selected, onSelect }) {
         if (!region?.points) return null;
         const x = region.points.reduce((n,p) => n+p[0],0)/4*1000;
         const y = region.points.reduce((n,p) => n+p[1],0)/4*1000;
-        const label = slot.occupied ? slot.plate || "Plate unreadable" : slot.blocker ? "Blocked" : "Available";
+        const label = statusLabel(slot);
         const kind = slot.occupied ? "occupied" : slot.blocker ? "blocked" : "free";
-        return <g key={slot.slot} className={`map-space ${kind} ${selected === slot.slot ? "selected" : ""}`} onClick={() => onSelect(slot.slot)}>
+        return <g key={slot.slot} className={`map-space ${kind} state-${slotKind(slot)} ${selected === slot.slot ? "selected" : ""}`} onClick={() => onSelect(slot.slot)}>
           <polygon points={region.points.map(([px,py]) => `${px*1000},${py*1000}`).join(" ")} />
           <text x={x} y={y-12} textAnchor="middle">{region.name}</text>
           <text className="map-space-status" x={x} y={y+21} textAnchor="middle">{label}</text>
@@ -25,7 +26,7 @@ function FlatMap({ slots, layout, selected, onSelect }) {
   </svg>;
 }
 
-export default function ConfiguredParkingModel({ slots, layout, onRelease, busySlot }) {
+export default function ConfiguredParkingModel({ slots, layout, onRelease, busySlot, renderDetails, summaryLabel, geometryNote }) {
   const [selected,setSelected]=useState(null);
   const [ready,setReady]=useState(false);
   const [error,setError]=useState("");
@@ -62,7 +63,7 @@ export default function ConfiguredParkingModel({ slots, layout, onRelease, busyS
   const vehicles=slots.filter(s=>s.occupied).length;
   return <div className="configured-model parking3d-model" role="group" aria-label="Configured parking map">
     <div className="parking3d-toolbar">
-      <div><span className="parking3d-mode">3D FLOOR PLAN</span><span className="parking3d-count">{slots.length} spaces · {vehicles} {vehicles===1?"vehicle":"vehicles"}</span></div>
+      <div><span className="parking3d-mode">3D FLOOR PLAN</span><span className="parking3d-count">{summaryLabel || `${slots.length} spaces · ${vehicles} ${vehicles===1?"vehicle":"vehicles"}`}</span></div>
       <div className="parking3d-view-buttons" aria-label="3D camera views">
         <button onClick={()=>changeView("perspective")} disabled={!ready} aria-pressed={view==="perspective"}>3D view</button>
         <button onClick={()=>changeView("top")} disabled={!ready} aria-pressed={view==="top"}>Top view</button>
@@ -75,7 +76,7 @@ export default function ConfiguredParkingModel({ slots, layout, onRelease, busyS
         <span className="parking3d-viewport-label">{layout.name}</span>
         <span className="parking3d-gesture">Drag to orbit · Scroll / pinch to zoom</span>
       </div>}
-    <p className="configured-map-hint">Position, footprint and vehicle axis follow the drawn regions. Scale and vehicle direction are illustrative.</p>
+    <p className="configured-map-hint">{geometryNote || "Position, footprint and vehicle axis follow the drawn regions. Scale and vehicle direction are illustrative."}</p>
     <div className="parking3d-space-list" aria-label="Select parking space">
       {layout.slots.map(region=>{
         const slot=slots.find(s=>s.slot===region.slot) || {slot:region.slot,occupied:null};
@@ -85,6 +86,6 @@ export default function ConfiguredParkingModel({ slots, layout, onRelease, busyS
         </button>;
       })}
     </div>
-    {current && <div className="configured-slot-detail"><h3>{current.name || layout.slots.find(r=>r.slot===current.slot)?.name || `P${current.slot}`}</h3><SlotCard slot={current} onRelease={onRelease} busy={busySlot===current.slot} /></div>}
+    {current && <div className="configured-slot-detail"><h3>{current.name || layout.slots.find(r=>r.slot===current.slot)?.name || `P${current.slot}`}</h3>{renderDetails?renderDetails(current):<SlotCard slot={current} onRelease={onRelease} busy={busySlot===current.slot} />}</div>}
   </div>;
 }

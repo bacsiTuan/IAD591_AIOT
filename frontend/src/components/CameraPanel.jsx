@@ -17,7 +17,7 @@ function CameraIcon({ className = "", size = 24 }) {
   </svg>;
 }
 
-export default function CameraPanel({ onAnalysisComplete, deviceId = DEFAULT_DEVICE }) {
+export default function CameraPanel({ onAnalysisComplete, deviceId = DEFAULT_DEVICE, analysisMode="fixed" }) {
   const DEVICE = deviceId;
   const [camera, setCamera] = useState(null);
   const [photo, setPhoto] = useState(null);
@@ -78,13 +78,13 @@ export default function CameraPanel({ onAnalysisComplete, deviceId = DEFAULT_DEV
     analysisController.current = controller;
     const timeout = setTimeout(() => controller.abort(), 240000);
     try {
-      await api.analyzePhoto(selected.blob, selected.request_id, controller.signal);
+      const analysis = await api.analyzePhoto(selected.blob, selected.request_id, controller.signal);
       if (!mounted.current) return;
       const refreshed = await onAnalysisComplete?.();
       if (!mounted.current) return;
       setMessage(refreshed === false
         ? "Analysis saved. Refresh data to load the updated parking layout."
-        : "AI analysis complete. Parking layout updated.");
+        : analysis.mode==="curbside" ? "Curbside analysis complete. Observed gaps and 3D view updated." : "AI analysis complete. Parking layout updated.");
     } catch (err) {
       if (!mounted.current) return;
       setMessage("");
@@ -242,7 +242,7 @@ export default function CameraPanel({ onAnalysisComplete, deviceId = DEFAULT_DEV
         <button className="camera-analyze-button" onClick={analyzePhoto} disabled={!photo || waiting || analyzing}>
           {analyzing ? <span className="spinner" /> : <span aria-hidden="true">✦</span>}{analyzing ? "Analyzing…" : "Analyze AI"}
         </button>
-        <p className="camera-action-note">Analyze the displayed photo to update parking spaces, plates and sessions. Parking changes trigger the configured Telegram notifications.</p>
+        <p className="camera-action-note">{analysisMode==="curbside"?"Analyze the displayed photo to survey vehicles, visible gaps and hidden road. Gap surveys do not open billing sessions.":"Analyze the displayed photo to update parking spaces, plates and sessions. Parking changes trigger the configured Telegram notifications."}</p>
         <dl className="camera-details">
           <div><dt>Camera</dt><dd>{DEVICE}</dd></div>
           <div><dt>Photo received</dt><dd>{photo ? fmtTime(photo.received_at) : "No photo yet"}</dd></div>

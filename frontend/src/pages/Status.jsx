@@ -4,6 +4,7 @@ import { api, fmtDuration, fmtMoney, fmtTime, sessionType } from "../api.js";
 import ParkingScene3D from "../components/ParkingScene3D.jsx";
 import CameraPanel from "../components/CameraPanel.jsx";
 import ConfiguredParkingModel from "../components/ConfiguredParkingModel.jsx";
+import CurbsideResults from "../components/CurbsideResults.jsx";
 
 const REFRESH_MS = 15000;
 const EMPTY_SLOTS = [1, 2, 3, 4].map((n) => ({ slot: n, occupied: null }));
@@ -71,14 +72,15 @@ export default function Status() {
   }, [load]);
 
   const slots = status?.slots ?? EMPTY_SLOTS;
+  const isCurbside = status?.mode === "curbside";
 
   return (
-    <section className="dashboard-page">
+    <section className={`dashboard-page ${isCurbside?"is-curbside":""}`}>
       <div className="page-heading">
         <div>
           <span className="eyebrow">PARKING OPERATIONS</span>
           <h2 className="page-title">Parking overview</h2>
-          <p>Real-time ESP32 camera feed, AI vision detection, and interactive 3D garage bay model.</p>
+          <p>{isCurbside?"Camera photos, visible gap estimates, and a rectified 3D curb view.":"Real-time ESP32 camera feed, AI vision detection, and interactive 3D garage bay model."}</p>
         </div>
         <button className="refresh-button" onClick={load}>
           <span aria-hidden="true">↻</span> Refresh data
@@ -87,19 +89,19 @@ export default function Status() {
 
       <div className="summary">
         <div className="stat stat-occupied">
-          <span>Occupied</span>
-          <strong>{status ? status.occupied_count : "—"}</strong>
-          <small>vehicles in the garage</small>
+          <span>{isCurbside?"Detected vehicles":"Occupied"}</span>
+          <strong>{isCurbside && !status.curbside ? "—" : status ? status.occupied_count : "—"}</strong>
+          <small>{isCurbside?"visible in the monitored curb":"vehicles in the garage"}</small>
         </div>
         <div className="stat stat-available">
-          <span>Available</span>
-          <strong>{status ? status.free_count : "—"}</strong>
-          <small>spaces ready to park</small>
+          <span>{isCurbside?"Suitable gaps":"Available"}</span>
+          <strong>{isCurbside && !status.curbside?.calibrated ? "—" : status ? status.free_count : "—"}</strong>
+          <small>{isCurbside?"estimated from visible length":"spaces ready to park"}</small>
         </div>
         <div className={`stat ${status?.blocked_count > 0 ? "stat-blocked" : ""}`}>
-          <span>Blocked</span>
-          <strong>{status ? status.blocked_count : "—"}</strong>
-          <small>spaces needing attention</small>
+          <span>{isCurbside?"Uncertain regions":"Blocked"}</span>
+          <strong>{isCurbside && !status.curbside ? "—" : status ? status.blocked_count : "—"}</strong>
+          <small>{isCurbside?"hidden or ambiguous road":"spaces needing attention"}</small>
         </div>
         <div className="stat stat-updated">
           <span>Last analysis</span>
@@ -112,36 +114,36 @@ export default function Status() {
       {notice && <div className="notice">{notice}</div>}
 
       <div className="dashboard-workspace">
-        <CameraPanel key={status?.layout?.device_id || import.meta.env.VITE_CAMERA_ID || "garage-1"} deviceId={status?.layout?.device_id} onAnalysisComplete={load} />
+        <CameraPanel key={status?.layout?.device_id || import.meta.env.VITE_CAMERA_ID || "garage-1"} deviceId={status?.layout?.device_id} analysisMode={status?.mode} onAnalysisComplete={load} />
 
         <section className="layout-panel" aria-labelledby="layout-heading">
           <div className="section-heading">
             <div>
-              <span className="eyebrow">3D DIGITAL TWIN</span>
-              <h2 id="layout-heading">Parking layout</h2>
-              <p>Interactive 3D view synced with the latest AI occupancy scan.</p>
+              <span className="eyebrow">{isCurbside?"CURBSIDE GAP SURVEY":"3D DIGITAL TWIN"}</span>
+              <h2 id="layout-heading">{isCurbside?"Curbside gaps":"Parking layout"}</h2>
+              <p>{isCurbside?"Visible free intervals along the monitored curb.":"Interactive 3D view synced with the latest AI occupancy scan."}</p>
             </div>
-            <span className="layout-count">{slots.length} parking spaces</span>
+            <span className="layout-count">{isCurbside?`${status.curbside?.summary.observed_gaps || 0} observed gaps`:`${slots.length} parking spaces`}</span>
           </div>
 
-          {status?.layout?.configured ? <ConfiguredParkingModel slots={slots} layout={status.layout} onRelease={release} busySlot={busySlot} /> : <ParkingScene3D
+          {isCurbside ? <CurbsideResults result={status.curbside} layout={status.layout}/> : status?.layout?.configured ? <ConfiguredParkingModel slots={slots} layout={status.layout} onRelease={release} busySlot={busySlot} /> : <ParkingScene3D
             slots={slots}
             onRelease={status ? release : undefined}
             busySlot={busySlot}
           />}
           <Link className="configure-area-link" to="/configuration">Configure parking area ↗</Link>
 
-          <div className="layout-legend">
+          {!isCurbside && <div className="layout-legend">
             <span><i className="legend-available" />Available</span>
             <span><i className="legend-parked" />Parked</span>
             <span><i className="legend-stop" />Short stop</span>
             <span><i className="legend-blocked" />Blocked</span>
             <span><i className="legend-monthly" />Monthly pass</span>
-          </div>
+          </div>}
         </section>
       </div>
 
-      <section className="activity-panel" aria-labelledby="activity-heading">
+      {!isCurbside && <section className="activity-panel" aria-labelledby="activity-heading">
         <div className="section-heading">
           <div>
             <span className="eyebrow">PARKING SESSIONS</span>
@@ -189,7 +191,7 @@ export default function Status() {
             </tbody>
           </table>
         </div>
-      </section>
+      </section>}
     </section>
   );
 }

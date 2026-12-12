@@ -41,3 +41,10 @@ test("layout saves need same-origin action and server token; reads do not expose
   assert.equal(cameraRequestError({url:"/api/parking/layout",method:"GET",headers:{}},false),null);
   assert.equal(cameraRequestError({url:"/api/parking/layout/image.jpg?version=v1",method:"GET",headers:{}},false)[0],503);
 });
+test("curbside analyzed image is read-only and needs the server token",()=>{
+  const req={url:"/api/parking/curbside/image.jpg?analysis_id=a",method:"GET",headers:{}};
+  assert.equal(cameraRequestError(req,true),null);
+  assert.equal(cameraRequestError(req,false)[0],503);
+  assert.equal(cameraRequestError({...req,method:"POST"},true)[0],403);
+  assert.equal(cameraRequestError({...req,headers:{origin:"https://example.com"}},true)[0],403);
+});

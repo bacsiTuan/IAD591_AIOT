@@ -30,6 +30,12 @@ test("local proxy authenticates upstream, blocks production/cross-origin actions
     });
     assert.equal(photo.status, 200);
     assert.equal(calls[1].method, "POST");
+    const curbside = await fetch(base + "/api/parking/curbside/image.jpg?analysis_id=test");
+    assert.equal(curbside.status,200);
+    assert.deepEqual(calls[2],{method:"GET",url:"/ai-iot/api/parking/curbside/image.jpg?analysis_id=test",key:fakeKey});
+    const saveLayout = await fetch(base+"/api/parking/layout",{method:"PUT",headers:{Origin:base,"X-Camera-Action":"layout"}});
+    assert.equal(saveLayout.status,200);
+    assert.equal(calls[3].key,fakeKey);
     const count = calls.length;
     for (const [path, headers] of [
       ["snapshot", { Origin: "https://example.com", "X-Camera-Action": "snapshot" }],

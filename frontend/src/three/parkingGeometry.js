@@ -11,6 +11,7 @@ export function insidePolygon(point, points) {
 }
 
 export function slotKind(slot) {
+  if (["free","parked","stop","monthly","blocked","unknown"].includes(slot.visual_kind)) return slot.visual_kind;
   if (slot.occupied == null) return "unknown";
   if (!slot.occupied) return slot.blocker ? "blocked" : "free";
   if (!slot.plate) return "unknown";

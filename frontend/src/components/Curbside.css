@@ -1,0 +1,37 @@
+.config-toolbar select { min-height: 40px; padding: 9px; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 8px; font: inherit; }
+.curbside-settings { padding: 22px; border: 1px solid #cde1e7; border-radius: 16px; background: #f5fbfd; margin: 0 0 20px; }
+.curbside-settings h3 { margin: 7px 0; color: #254b61; }
+.curbside-settings p { font-size: 12px; line-height: 1.7; color: #597486; }
+.curbside-setting-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; margin-top: 18px; }
+.curbside-setting-fields label { display: grid; gap: 7px; font-size: 12px; color: #456275; }
+.curbside-setting-fields input[type="number"] { width: 100%; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+.curbside-setting-fields .curbside-checkbox { grid-column: 1/-1; display: flex; align-items: center; gap: 8px; }
+.curbside-settings .curbside-calibration-explanation { font-size: 11px; }
+.region-overlay .curbside-corner-label { font-size: 22px; fill: #ffe19a; }
+.curbside-empty { padding: 30px 10px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.curbside-result-meta { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; font-size: 11px; color: var(--muted); margin: 18px 0 12px; }
+.is-curbside .layout-panel, .curbside-results { min-width: 0; max-width: 100%; }
+.curbside-result-meta strong { color: #336783; }
+.curbside-analysis-image { background: #142e40; border-radius: 12px; overflow: hidden; }
+.curbside-overlay-stage { position: relative; line-height: 0; }
+.curbside-overlay-stage > img { display: block; width: 100%; height: auto; }
+.curbside-overlay-stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.curbside-overlay-stage polygon { vector-effect: non-scaling-stroke; stroke-width: 2; }
+.curbside-lane { fill: none; stroke: #e1f4ff; stroke-dasharray: 5 4; }
+.curbside-unknown { fill: #64748b66; stroke: #a6b6c9; stroke-dasharray: 4; }
+.curbside-gap polygon { fill: #24d39844; stroke: #31edac; }
+.curbside-gap.short polygon { fill: #eab13b55; stroke: #ffcf68; }
+.curbside-gap.uncalibrated polygon { fill: #27b7ce44; stroke: #56dfef; }
+.curbside-overlay-stage text { font: 600 22px system-ui; fill: white; stroke: #102638; stroke-width: 4px; paint-order: stroke; }
+.curbside-vehicle { fill: #3b82f633; stroke: #62a6ff; }
+.curbside-obstacle { fill: #ed666644; stroke: #ff9e83; }
+.curbside-image-placeholder { padding: 50px 20px; color: #b5c9d6; font-size: 12px; line-height: 1.7; }
+.curbside-image-placeholder button { display: block; margin-top: 10px; padding: 8px 12px; }
+.curbside-legend { display: flex; flex-wrap: wrap; gap: 9px 15px; margin: 12px 0; font-size: 10px; color: var(--muted); }
+.curbside-result-note { font-size: 11px; line-height: 1.7; color: #6d8191; }
+.curbside-gap-table { overflow-x: auto; }
+.curbside-gap-table table { min-width: 360px; }
+.curbside-gap-table th, .curbside-gap-table td { font-size: 11px; }
+.curbside-no-gaps { padding: 14px; background: #fff9eb; color: #806437; font-size: 12px; border-radius: 8px; }
+.curbside-selection-details { border: 1px solid var(--border); border-radius: 10px; padding: 18px; font-size: 13px; color: #426174; line-height: 1.6; }
+@media(max-width:700px) { .curbside-setting-fields { grid-template-columns: 1fr; } .curbside-settings { padding: 16px; } }

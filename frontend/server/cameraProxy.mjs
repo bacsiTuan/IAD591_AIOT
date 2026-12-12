@@ -5,9 +5,10 @@ const CAMERA_PATH = /^\/api\/cameras\/[A-Za-z0-9_-]{1,64}\/(state|snapshot|lates
 export function cameraRequestError(request, hasToken) {
   const path = (request.url || "").split("?")[0];
   const layout = path === "/api/parking/layout" || path === "/api/parking/layout/image.jpg";
-  if (!path.startsWith("/api/cameras") && !layout) return null;
+  const curbsideImage = path === "/api/parking/curbside/image.jpg";
+  if (!path.startsWith("/api/cameras") && !layout && !curbsideImage) return null;
   const match = path.match(CAMERA_PATH);
-  if (layout ? !(request.method === "GET" || (request.method === "PUT" && path === "/api/parking/layout"))
+  if (layout || curbsideImage ? !(request.method === "GET" || (request.method === "PUT" && path === "/api/parking/layout"))
     : !match || !["GET", "POST"].includes(request.method)
       || (request.method === "POST") !== (match[1] === "snapshot")) {
     return [403, "This camera action is not available from the local dashboard."];

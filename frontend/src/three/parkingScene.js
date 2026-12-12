@@ -172,8 +172,9 @@ export function createParkingScene(container,onSelect,onFailure) {
       const shape=new THREE.Shape(bay.points.map(([x,z])=>new THREE.Vector2(x,-z)));
       const material=new THREE.MeshStandardMaterial({color,roughness:.85,metalness:.1,emissive:color,emissiveIntensity:bay.slot===selectedId? .18 : .035});
       const tile=new THREE.Mesh(new THREE.ExtrudeGeometry(shape,{depth:.055,bevelEnabled:false}),material);
-      tile.rotation.x=-Math.PI/2;tile.position.y=.018;tile.receiveShadow=true;group.add(tile);
-      const outline=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(bay.points.map(([x,z])=>new THREE.Vector3(x,.09,z))),new THREE.LineBasicMaterial({color:bay.slot===selectedId?0xffffff:0xb5d5db}));
+      const layer=(bay.state.render_layer || 0)*.004;
+      tile.rotation.x=-Math.PI/2;tile.position.y=.018+layer;tile.receiveShadow=true;group.add(tile);
+      const outline=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(bay.points.map(([x,z])=>new THREE.Vector3(x,.09+layer,z))),new THREE.LineBasicMaterial({color:bay.slot===selectedId?0xffffff:0xb5d5db}));
       group.add(outline);
       const size=Math.min(bay.vehicleWidth*.92,bay.vehicleLength*.55);
       const sign=label(bay.name,color,Math.max(.5,size*1.25),Math.max(.14,size*.3));

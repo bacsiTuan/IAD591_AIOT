@@ -2,6 +2,7 @@ import io
 import warnings
 from datetime import datetime, timezone
 from uuid import uuid4
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -41,11 +42,20 @@ class Region(BaseModel):
         return points
 
 
+class CurbsideSettings(BaseModel):
+    length_m: float | None = Field(default=None, gt=0.1, le=1000, allow_inf_nan=False)
+    vehicle_length_m: float = Field(default=4.5, ge=1, le=20, allow_inf_nan=False)
+    clearance_m: float = Field(default=0.5, ge=0, le=5, allow_inf_nan=False)
+    include_end_gaps: bool = True
+
+
 class LayoutInput(BaseModel):
     version: str | None = None
     name: str = Field(min_length=1, max_length=100)
     device_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     slots: list[Region] = Field(min_length=1, max_length=32)
+    mode: Literal["fixed", "curbside"] = "fixed"
+    curbside: CurbsideSettings | None = None
 
     @field_validator("name")
     @classmethod
@@ -57,6 +67,10 @@ class LayoutInput(BaseModel):
     @model_validator(mode="after")
     def regions(self):
         validate_regions(self.slots)
+        if self.mode == "curbside" and len(self.slots) != 1:
+            raise ValueError("Curbside mode needs one four-corner strip, not individual parking spaces")
+        if self.mode == "curbside" and self.curbside is None:
+            self.curbside = CurbsideSettings()
         return self
 
 
@@ -85,6 +99,9 @@ def save_layout(config, data):
             raise HTTPException(409, "Layout changed in another window. Reload before saving.")
         ids = {s.slot for s in config.slots}
         active_ids = set(db.scalars(select(ParkingSession.slot).where(ParkingSession.status == STATUS_ACTIVE)))
+        old_mode = (row.settings or {}).get("mode", "fixed") if row else "fixed"
+        if old_mode != config.mode and active_ids:
+            raise HTTPException(409, "Release active fixed-space parking sessions before switching parking mode")
         if active_ids - ids:
             raise HTTPException(409, "Cannot remove spaces with active parking sessions. Release those spaces first.")
         if data is not None:
@@ -98,6 +115,7 @@ def save_layout(config, data):
             db.add(row)
         row.version, row.name, row.device_id = uuid4().hex, config.name, config.device_id
         row.slots = [s.model_dump() for s in config.slots]
+        row.settings = {"mode": config.mode, "curbside": config.curbside.model_dump() if config.curbside else None}
         row.image, row.image_width, row.image_height = jpeg, width, height
         row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
         db.commit()

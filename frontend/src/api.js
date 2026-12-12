@@ -32,6 +32,11 @@ const send = (method, path, body) =>
   });
 
 export const api = {
+  curbsideImage: async (analysisId, signal) => {
+    const response=await fetch(`${BASE}/api/parking/curbside/image.jpg?analysis_id=${encodeURIComponent(analysisId)}`,{signal,cache:"no-store"});
+    if(!response.ok)throw new Error("Analyzed image unavailable. Refresh parking data to load the latest observation.");
+    return response.blob();
+  },
   layout: (signal) => request("/api/parking/layout", { signal, cache: "no-store" }),
   saveLayout: (config, image) => {
     const body = new FormData();

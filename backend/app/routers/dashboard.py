@@ -14,6 +14,7 @@ from app.services.billing import calculate_fee, is_parked, minutes_between
 from app.services.release import MANUAL_SOURCE
 from app.services.layouts import metadata
 from app.models import ParkingLayout
+from app.services.curbside import latest_observation
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
@@ -61,6 +62,13 @@ def health():
 def parking_status(db: Session = Depends(get_db)):
     layout = metadata(db.scalars(select(ParkingLayout).options(defer(ParkingLayout.image))).first())
     now = datetime.now().replace(microsecond=0)
+    if layout.get("mode") == "curbside":
+        observation=latest_observation(db,layout)
+        summary=observation["summary"] if observation else {}
+        return StatusResponse(layout=layout,mode="curbside",curbside=observation,server_time=now,
+                              updated_at=observation["captured_at"] if observation else None,
+                              occupied_count=summary.get("vehicles",0),free_count=summary.get("suitable_gaps") or 0,
+                              blocked_count=summary.get("uncertain_regions",0),slots=[])
     latest = db.scalars(select(Snapshot).order_by(Snapshot.id.desc()).limit(1)).first()
     active = db.scalars(
         select(ParkingSession).where(ParkingSession.status == STATUS_ACTIVE)

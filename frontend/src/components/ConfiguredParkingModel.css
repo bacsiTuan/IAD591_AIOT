@@ -25,4 +25,6 @@
 .state-blocked .parking3d-status-dot { background: #e76665; }
 .state-unknown .parking3d-status-dot { background: #8498ab; }
 .parking3d-fallback { padding: 12px; color: #816627; background: #fff8e8; border-radius: 8px; font-size: 12px; line-height: 1.5; }
+.map-space.state-unknown polygon { fill: #71829988; stroke: #b5c2d2; }
+.map-space.state-stop polygon { fill: #b1853188; stroke: #f3c066; }
 @media (max-width: 600px) { .parking3d-viewport { height: 370px; } .parking3d-space-list { grid-template-columns: repeat(2,minmax(0,1fr)); } .parking3d-view-buttons button { font-size: 10px; padding: 8px; } }

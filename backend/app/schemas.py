@@ -60,7 +60,9 @@ class ScanEvents(BaseModel):
 
 
 class CheckResponse(BaseModel):
-    snapshot_id: int
+    snapshot_id: int | None
+    mode: str = "fixed"
+    curbside: dict | None = None
     captured_at: datetime
     slots: list[SlotReading]
     events: ScanEvents
@@ -98,6 +100,8 @@ class SlotStatus(BaseModel):
 
 
 class StatusResponse(BaseModel):
+    mode: str = "fixed"
+    curbside: dict | None = None
     layout: dict | None = None
     updated_at: datetime | None
     server_time: datetime

@@ -55,10 +55,11 @@ def validate_regions(slots):
 
 def metadata(row):
     if row is None:
-        return {"version": None, "configured": False, "name": "Model garage", "device_id": "garage-1",
+        return {"version": None, "configured": False, "mode": "fixed", "curbside": None, "name": "Model garage", "device_id": "garage-1",
                 "image_width": None, "image_height": None,
                 "slots": [{"slot": n, "name": f"P{n}", "points": None} for n in range(1, SLOT_COUNT+1)]}
-    return {"version": row.version, "configured": True, "name": row.name, "device_id": row.device_id,
+    settings = row.settings or {}
+    return {"version": row.version, "configured": True, "mode": settings.get("mode", "fixed"), "curbside": settings.get("curbside"), "name": row.name, "device_id": row.device_id,
             "image_width": row.image_width, "image_height": row.image_height, "slots": row.slots}
 
 

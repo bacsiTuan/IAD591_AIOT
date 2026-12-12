@@ -12,7 +12,9 @@ export default defineConfig(({ mode }) => {
       target, changeOrigin: true, secure: true,
       configure: (upstream) => {
         upstream.on("proxyReq", (request, incoming) => {
-          if (incoming.url?.startsWith("/api/cameras/") || incoming.url?.startsWith("/api/parking/layout")) request.setHeader("X-Camera-Token", token);
+          const path=incoming.url?.split("?")[0] || "";
+          if (/^\/api\/cameras\/[A-Za-z0-9_-]{1,64}\/(state|snapshot|latest\.jpg)$/.test(path)
+            || ["/api/parking/layout","/api/parking/layout/image.jpg","/api/parking/curbside/image.jpg"].includes(path)) request.setHeader("X-Camera-Token", token);
         });
       },
     },
