@@ -167,15 +167,30 @@ and `WS_HOST` to the computer's LAN IP. `localhost` on an ESP32 refers to the ES
 
 ## Safety protocol extension
 
-New firmware announces `{"type":"hello","safety_version":1}` after WS connect.
-The server replies with `device_config`, a version and validated settings. The board
-persists thresholds in NVS and reports their version in `telemetry` every five
-seconds or on alarm changes. Old camera-only firmware can still capture normally.
-Authenticated `/control` GET/PUT and `/command` POST routes configure the demo.
-Commands are `test_alarm` (10 seconds), `silence` (60 seconds) and `resume`;
-only a matching `command_ack` marks one applied. The local FreeRTOS alarm task
-continues through camera failure and network loss. No flood hardware is included.
-The sensor data are ADC millivolts, not calibrated gas concentration or proof of fire.
+PCB firmware announces `{"type":"hello","safety_version":2}` after WS connect.
+The backend also accepts legacy version 1 and camera-only clients. Deploy the backend
+before uploading v2 firmware. Settings are normalized with defaults for existing DB rows,
+without replacing the saved capture schedule, and persisted in ESP32 NVS.
+
+Version 2 telemetry includes `hardware_profile=pcb-v2.1.1-float`, MQ-2 mV,
+`temperature_c` (null when invalid), `temperature_valid`, raw/debounced float state,
+`flood_alarm`, `flood_test`, `gate_state`, `gate_angle`, `servo_ok` and `lcd_ok`.
+Gate states are `unknown`, `raising`, `raised_assumed`, `closing`, `closed_assumed`, `fault`.
+The servo has no position feedback. These are command/time estimates, never verified positions.
+Telemetry is sent every five seconds and on alarm/gate transitions.
+
+Authenticated `/control` GET/PUT and `/command` POST routes keep their existing paths.
+Commands: `test_alarm` (10s, no gate motion), `silence` (60s), `resume`,
+`test_flood` (10s simulation that raises the gate), `reset_gate` (dry-only lowering).
+The latter two require firmware version 2. A matching `command_ack` has `status=applied`
+or `status=rejected` plus a reason. Applied acknowledges logic execution, not physical movement.
+Firmware itself rejects a wet/unsettled reset even if the web displayed an older dry sample.
+
+Fire is MQ-2 OR valid DS18B20 over threshold, with hold/hysteresis; it never raises
+the flood gate. A debounced wet float raises and latches the gate. Flood sound stops after
+the raising interval; a concurrent fire remains audible. The gate only lowers after a dry
+hold and explicit reset. Local FreeRTOS sensing and LCD tasks continue through network or
+camera failure. See [PCB wiring, calibration and demo sequence](demo-setup.md).
 
 ## Regression tests
 

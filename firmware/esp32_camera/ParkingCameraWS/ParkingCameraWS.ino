@@ -1,6 +1,6 @@
 /* ESP32-S3 N16R8: server command -> fresh JPEG -> same authenticated WS/WSS socket.
  * Arduino IDE: ESP32S3 Dev Module, Flash 16 MB, OPI PSRAM, USB CDC On Boot enabled.
- * Libraries: WebSockets by Markus Sattler (Links2004), ArduinoJson 7, WiFiManager.
+ * Libraries: WebSockets (Links2004), ArduinoJson 7, WiFiManager, OneWire, DallasTemperature.
  * Setup, protocol and TLS: ../../../docs/camera-websocket.md
  */
 #include <Arduino.h>
@@ -159,7 +159,7 @@ void onSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
     lastHeartbeat = millis();
     lastServerMessage = lastHeartbeat;
     Serial.printf("[%lu] WS connected.\n", millis());
-    if (safetyTaskReady) webSocket.sendTXT("{\"type\":\"hello\",\"safety_version\":1}");
+    if (safetyTaskReady) webSocket.sendTXT("{\"type\":\"hello\",\"safety_version\":2}");
   } else if (type == WStype_TEXT) {
     JsonDocument message;
     if (deserializeJson(message, payload, length)) return;

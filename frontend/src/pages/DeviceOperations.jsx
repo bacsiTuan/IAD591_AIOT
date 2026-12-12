@@ -23,7 +23,7 @@ export default function DeviceOperations() {
     <div className="page-heading">
       <div><span className="eyebrow">HARDWARE & AUTOMATION</span>
         <h2 className="page-title">Device operations</h2>
-        <p>Monitor smoke and gas sensors, test the buzzer, and configure automatic camera capture.</p>
+        <p>Monitor temperature, smoke and flood levels; operate the demo gate and configure automatic camera capture.</p>
       </div>
     </div>
     {error ? <div className="error" role="alert">{error} <button onClick={() => setReload(value => value + 1)}>Retry</button></div>

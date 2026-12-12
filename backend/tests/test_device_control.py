@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 
 from app.config import get_settings
 from app.main import app
-from app.models import DeviceEvent, ParkingSession, Snapshot
+from app.models import CameraControl, DeviceEvent, ParkingSession, Snapshot
 from app.services import device_control as service
 from app.services.device_control import DeviceRuntime, DeviceSettings, save_control
 from app.services.cameras import camera_hub
@@ -37,6 +37,21 @@ def telemetry(version, **values):
             "sensor_alarm": True, "test_alarm": False, "buzzer_on": True,
             "silenced": False, "alarm_id": "boot-1", "rssi": -55, "free_heap": 150000,
             **values}
+
+
+def pcb_telemetry(version, **values):
+    fields = dict(hardware_profile="pcb-v2.1.1-float", mq135_mv=None,
+                  temperature_c=25.5, temperature_valid=True, float_level=1,
+                  float_ready=True, float_wet=False, flood_alarm=False, flood_test=False,
+                  gate_state="closed_assumed", gate_angle=10, servo_ok=True, lcd_ok=True,
+                  sensor_alarm=False, buzzer_on=False)
+    return telemetry(version, **{**fields, **values})
+
+
+def pcb_hello(ws):
+    assert ws.receive_json()["type"] == "ready"
+    ws.send_json({"type": "hello", "safety_version": 2})
+    return ws.receive_json()
 
 
 def wait_notification(client, expected):
@@ -198,3 +213,92 @@ def test_scheduler_respects_area_analysis_lock_and_snapshot_mode(db, monkeypatch
         await runtime.tick(51)
         assert request.call_args.kwargs["snapshot"] is True
     asyncio.run(run())
+
+
+def test_existing_settings_backfill_without_losing_capture_schedule(db):
+    old = DeviceSettings(auto_capture=True, interval_seconds=120).model_dump()
+    for key in ("temperature_threshold_c", "temperature_hysteresis_c", "float_wet_level", "float_debounce_ms",
+                "float_clear_ms", "servo_closed_angle", "servo_raised_angle", "servo_travel_ms"):
+        old.pop(key)
+    db.add(CameraControl(device_id="garage-1", version="a"*32, settings=old)); db.commit()
+    state = service.read_control("garage-1")
+    assert state["settings"]["auto_capture"] and state["settings"]["interval_seconds"] == 120
+    assert state["settings"]["float_wet_level"] == 0 and state["settings"]["servo_raised_angle"] == 100
+    assert state["version"] != "a"*32
+    assert service.read_control("garage-1")["version"] == state["version"]
+
+
+@pytest.mark.parametrize("bad", [{"float_wet_level": 2}, {"servo_closed_angle": 100},
+                                  {"temperature_threshold_c": 10}, {"float_debounce_ms": 0},
+                                  {"servo_travel_ms": 0}, {"servo_raised_angle": 181}])
+def test_pcb_setting_boundaries(db, bad):
+    with TestClient(app) as client:
+        assert client.put(BASE+"/control", headers=HEADERS, json={**DeviceSettings().model_dump(), **bad}).status_code == 422
+
+
+def test_pcb_telemetry_validates_peripherals_and_keeps_camera_workflow(db, monkeypatch):
+    notify = AsyncMock(return_value=True); monkeypatch.setattr(service.telegram,"send_message",notify)
+    with TestClient(app) as client, client.websocket_connect(BASE+"/ws",headers=HEADERS) as ws:
+        config = pcb_hello(ws)
+        report = pcb_telemetry(config["version"])
+        ws.send_json(report); assert ws.receive_json()["type"] == "telemetry_ack"
+        state = client.get(BASE+"/control",headers=HEADERS).json()
+        assert state["safety_version"] == 2 and state["telemetry"]["temperature_c"] == 25.5
+        assert state["telemetry"]["gate_state"] == "closed_assumed"
+        for bad in [{**report,"temperature_c":None}, {k:v for k,v in report.items() if k!="float_ready"},
+                    {**report,"gate_state":"confirmed_closed"}, {**report,"float_level":5}]:
+            ws.send_json(bad); assert ws.receive_json()["code"] == "invalid_telemetry"
+        ws.send_json({**report,"temperature_c":None,"temperature_valid":False})
+        assert ws.receive_json()["type"] == "telemetry_ack"
+        assert not notify.called
+        shot=client.post(BASE+"/snapshot",headers=HEADERS)
+        assert shot.status_code == 202
+        capture=ws.receive_json(); assert capture["type"] == "capture" and capture["request_id"] == shot.json()["request_id"]
+        assert db.scalar(select(func.count()).select_from(ParkingSession)) == 0
+
+
+def test_flood_dedup_and_fire_escalation_are_not_lost(db, monkeypatch):
+    notify=AsyncMock(return_value=True); monkeypatch.setattr(service.telegram,"send_message",notify)
+    with TestClient(app) as client, client.websocket_connect(BASE+"/ws",headers=HEADERS) as ws:
+        version=pcb_hello(ws)["version"]
+        flood=pcb_telemetry(version,flood_alarm=True,float_wet=True,float_level=0,gate_state="raised_assumed",gate_angle=100,alarm_id="boot-flood")
+        ws.send_json(flood); assert ws.receive_json()["type"] == "telemetry_ack"
+        wait_notification(client,"sent")
+        assert "FLOOD ALERT" in notify.call_args.args[0] and "SMOKE / TEMPERATURE ALERT" not in notify.call_args.args[0]
+        ws.send_json(flood); assert ws.receive_json()["type"] == "telemetry_ack"
+        ws.send_json({**flood,"sensor_alarm":True,"alarm_id":"boot-fire"})
+        assert ws.receive_json()["type"] == "telemetry_ack"; wait_notification(client,"sent")
+        assert notify.call_count == 2 and "SMOKE / TEMPERATURE ALERT + FLOOD ALERT" in notify.call_args.args[0]
+        ws.send_json(pcb_telemetry(version,alarm_id="boot-fire"))
+        assert ws.receive_json()["type"] == "telemetry_ack"
+        events=client.get(BASE+"/control",headers=HEADERS).json()["events"]
+        assert len(events) == 3 and events[0]["kind"] == "alarm_clear"
+
+
+def test_flood_commands_require_v2_and_device_can_reject_wet_reset(db):
+    with TestClient(app) as client:
+        with client.websocket_connect(BASE+"/ws",headers=HEADERS) as ws:
+            hello(ws)
+            for action in ("test_flood","reset_gate"):
+                assert client.post(BASE+"/command",headers=HEADERS,json={"action":action}).status_code == 409
+        with client.websocket_connect(BASE+"/ws",headers=HEADERS) as ws:
+            pcb_hello(ws)
+            command=client.post(BASE+"/command",headers=HEADERS,json={"action":"test_flood"}).json()
+            assert ws.receive_json()["action"] == "test_flood"
+            ws.send_json({"type":"command_ack","request_id":command["request_id"],"status":"applied"})
+            ws.send_json({"type":"ping"}); assert ws.receive_json()["type"] == "pong"
+            command=client.post(BASE+"/command",headers=HEADERS,json={"action":"reset_gate"}).json()
+            assert ws.receive_json()["action"] == "reset_gate"
+            ws.send_json({"type":"command_ack","request_id":command["request_id"],"status":"rejected","reason":"Float is wet"})
+            ws.send_json({"type":"ping"}); assert ws.receive_json()["type"] == "pong"
+            state=client.get(BASE+"/control",headers=HEADERS).json()
+            assert state["last_command"]["status"] == "rejected" and state["last_command"]["reason"] == "Float is wet"
+
+
+def test_flood_simulation_is_labelled_as_test(db, monkeypatch):
+    notify=AsyncMock(return_value=True); monkeypatch.setattr(service.telegram,"send_message",notify)
+    with TestClient(app) as client, client.websocket_connect(BASE+"/ws",headers=HEADERS) as ws:
+        version=pcb_hello(ws)["version"]
+        ws.send_json(pcb_telemetry(version,flood_alarm=True,flood_test=True,gate_state="raising",gate_angle=100))
+        assert ws.receive_json()["type"] == "telemetry_ack"; wait_notification(client,"sent")
+        assert "TEST ALARM" in notify.call_args.args[0] and "FLOOD ALERT" not in notify.call_args.args[0]

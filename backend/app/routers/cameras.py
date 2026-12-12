@@ -79,6 +79,7 @@ async def device_control(device_id: str):
     connection = camera_hub.connections.get(device_id)
     return {**result, "device_id": device_id, "connected": bool(connection and connection.ready),
             "safety_supported": bool(connection and connection.safety_supported),
+            "safety_version": connection.safety_version if connection else 0,
             "last_command": connection.last_command if connection else None,
             "schedule_error": device_runtime.schedule_errors.get(device_id)}
 
@@ -96,7 +97,7 @@ async def configure_device(device_id: str, settings: DeviceSettings):
 
 
 class DeviceCommand(BaseModel):
-    action: Literal["test_alarm", "silence", "resume"]
+    action: Literal["test_alarm", "silence", "resume", "test_flood", "reset_gate"]
 
 
 @router.post("/{device_id}/command", status_code=202, dependencies=[Depends(require_camera_token)])
@@ -108,6 +109,8 @@ async def device_command(device_id: str, body: DeviceCommand):
         raise HTTPException(404, "Camera is offline")
     if not connection.safety_supported:
         raise HTTPException(409, "Upload the safety-enabled firmware first")
+    if body.action in {"test_flood", "reset_gate"} and connection.safety_version < 2:
+        raise HTTPException(409, "Upload the PCB float / LCD firmware before operating the flood gate")
     previous = connection.last_command
     if previous and previous["status"] == "requested":
         # Retry is explicit after 10 s; a lost acknowledgement is never labelled success.
@@ -271,15 +274,18 @@ async def handle_text(connection: CameraConnection, text: str) -> None:
     if kind == "ping":
         await connection.send({"type": "pong"})
         return
-    if kind == "hello" and message.get("safety_version") == 1:
+    if kind == "hello" and message.get("safety_version") in (1, 2):
         connection.safety_supported = True
+        connection.safety_version = message["safety_version"]
         config = await run_in_threadpool(read_control, connection.device_id)
         await connection.send({"type": "device_config", "version": config["version"], "settings": config["settings"]})
         return
     if kind == "telemetry" and connection.safety_supported:
         try:
             report = Telemetry.model_validate(message)
-        except ValidationError:
+            if connection.safety_version == 2 and report.hardware_profile != "pcb-v2.1.1-float":
+                raise ValueError("PCB profile missing")
+        except (ValidationError, ValueError):
             await connection.send({"type": "error", "code": "invalid_telemetry"})
             return
         if not connection.telemetry_task or connection.telemetry_task.done():
@@ -287,8 +293,10 @@ async def handle_text(connection: CameraConnection, text: str) -> None:
         return
     if kind == "command_ack" and connection.safety_supported:
         command = connection.last_command
-        if command and command["request_id"] == message.get("request_id") and message.get("status") == "applied":
-            command["status"] = "applied"
+        if command and command["request_id"] == message.get("request_id") and message.get("status") in {"applied", "rejected"}:
+            command["status"] = message["status"]
+            if message["status"] == "rejected":
+                command["reason"] = str(message.get("reason", "Device refused the command"))[:160]
             command["acknowledged_at"] = utc_now()
             return
         await connection.send({"type": "error", "code": "unexpected_ack"})

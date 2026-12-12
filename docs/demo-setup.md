@@ -1,140 +1,167 @@
-# Demo tích hợp camera, cảm biến và web
+# Demo đầy đủ trên PCB ESP32-S3-CAM v2.1.1
 
-Firmware: `firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino`.
-Giữ nguyên `config.h` riêng, token, CA và pin camera đang chạy được. Hai file mới
-`DemoSafety.h`, `SafetyLogic.h` phải nằm cùng thư mục với file `.ino`.
+Firmware: [ParkingCameraWS.ino](../firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino).
+Giữ tất cả file `.h` cùng thư mục sketch, nhất là `BoardHardware.h`, `DemoSafety.h`,
+`SafetyLogic.h` và `config.h` riêng đang dùng. Không đưa token, mật khẩu hoặc firmware
+binary có chứa token lên Git. Pin camera và kết nối WSS vẫn giữ như bản đã chạy.
 
-## Chức năng đã ghép
+## Pin đúng theo PCB đã hàn
 
-- Chụp thủ công **Test camera**, hiển thị ảnh mới nhất; **Analyze AI** xử lý đúng ảnh đang xem.
-- Bãi có ô cố định: vẽ ô ngang/dọc/chéo, trạng thái, biển số đọc được, phiên đỗ,
-  thời gian, phí, vé tháng, giải phóng thủ công và mô hình 3D theo cấu hình.
-- Bãi dọc lề đường: vẽ dải đường, hiệu chuẩn chiều dài, phát hiện khoảng trống,
-  vùng bị che và mô hình 3D. Chế độ này không tạo phiên tính phí.
-- **Automatic capture**: mặc định tắt, chu kỳ mặc định **60 giây**; đổi được
-  15–3600 giây. Chọn **Photo only** hoặc **Photo + AI + parking update**.
-  Lưu trên backend; tiếp tục khi đóng tab web. Đợi đủ một chu kỳ sau bật/lưu/restart.
-  Khi thiết bị bận, backend bỏ qua lượt đó, không xếp hàng chụp bù.
-- MQ-2, MQ-135 và còi chạy bằng task riêng tại ESP32, không phụ thuộc tốc độ AI/mạng.
-  Vượt ngưỡng một trong hai cảm biến liên tục 3 giây thì báo; chỉ hết báo khi cả hai
-  xuống dưới ngưỡng trừ hysteresis liên tục 10 giây. Các thời gian/ngưỡng chỉnh trên web.
-- Web hiển thị mV tại ADC, warm-up, báo khói/khí, trạng thái Telegram và lịch sử chuyển trạng thái.
-- **Test alarm · 10 s**: còi và sự kiện mô phỏng; Telegram ghi rõ TEST. Không cần đốt gì.
-  **Silence · 60 s** chỉ im còi tạm thời, không xóa báo; tự kêu lại nếu vẫn còn báo.
-  **Resume buzzer** bật lại ngay. Test kết thúc không xóa báo từ cảm biến thật.
-- Mất mạng vẫn báo tại chỗ; web đánh dấu dữ liệu cũ, không coi offline là an toàn.
-  Cấu hình ngưỡng được lưu NVS và dùng lại sau reset.
+Đối chiếu [PDF PCB gốc](Mach_In_Thu_Cong_ESP32_S3_v2_1_1.pdf), trang 2.
+Đây là cấu hình hiện tại, thay thế sơ đồ demo MQ-2/MQ-135 và còi GPIO21 trước đây.
+`demo-wiring.svg/png` cũ chỉ là tài liệu của cấu hình cũ, không dùng để đấu bản này.
 
-Không có cảm biến/ngăn cửa chống ngập trong bản demo này. MQ-135 là cảm biến
-chất lượng không khí, MQ-2 nhạy với khói/khí cháy: đây là **cảnh báo khói/khí
-của mô hình**, không phải kết luận chắc chắn có cháy hay một hệ báo cháy được chứng nhận.
+| Phần cứng | GPIO / kết nối | Nguồn / lưu ý |
+|---|---|---|
+| LCD1602 I2C | SDA21, SCL47 qua level shifter có sẵn | LCD 5V; LV của shifter 3,3V, HV 5V |
+| DS18B20 | DATA41 | 3,3V; R3 4,7kΩ kéo DATA lên 3,3V đã có vị trí trên PCB |
+| MQ-2 | AO qua cầu chia áp trên PCB tới GPIO1 | Module/heater 5V; không nối DO; giá trị web là mV tại GPIO |
+| Servo cửa chống ngập | Signal14, đầu Servo GND/5V/14 | Nguồn 5V đủ dòng; không lấy nguồn từ GPIO/3V3 |
+| Phao tiếp điểm khô hai dây | Một dây GPIO42, một dây GND tại đầu Ngập | Để trống chân 3,3V; hai dây không phân cực |
+| Còi TMB12A05 | GPIO40 qua mạch NPN ngoài | Còi 5V, không cấp trực tiếp từ GPIO |
+| Camera OV3660 | Giữ toàn bộ pin trong config.h | 1600x1200, JPEG Q14, XCLK 10MHz, H0/V1 |
 
-## Đấu dây
+Không dùng MQ-135 trong firmware PCB này. GPIO21 đã trả về LCD; phải tháo dây
+điều khiển còi cũ khỏi GPIO21 trước khi nạp. GPIO40 cần lấy được ở chân/header ESP32
+bằng dây ngoài; PDF PCB chưa có đầu nối còi. Không thay đổi đường đồng của PCB.
 
-![Wiring](demo-wiring.svg)
+Phao ngang gắn qua thành bên khay ở độ cao muốn báo, cho phần nổi lên/xuống tự do.
+Không nối phao với 5V/220V: trong mô hình nó chỉ đóng/ngắt giữa GPIO42 và GND.
+Mặc định `float_wet_level=0`: tiếp điểm đóng khi nước cao. Nếu phao mở khi nước cao,
+đổi thành HIGH trên web. Kiểm tra bằng tay trước khi lắp. Với kiểu đóng khi khô,
+mở khi ướt (HIGH báo ngập), dây đứt cũng có thể tạo cảnh báo. Kiểu LOW không phân biệt
+được dây đứt với khô. Phao chỉ phát hiện một mức, không đo được số centimet nước.
 
-| Thiết bị | Nối vào |
+### Còi ngoài, không sửa PCB
+
+```text
+GPIO40 -- R 1k -- B transistor PN2222A / 2N2222
+                    C -------- Còi (-)
+GND ---------------- E
++5V -------------------------- Còi (+)
+B -- R 10k -- GND
+Diode 1N4148 song song còi: cathode có vạch về +5V, anode về C/còi (-).
+```
+
+Xác định B/C/E theo transistor thực tế. Nguồn các phần chung GND với ESP32.
+PCB theo thiết kế dùng nguồn ổn áp 5V/3A, tụ 1000uF và diode/công tắc nhánh ESP32.
+Kiểm tra nguồn dưới tải khi servo quay và camera chụp; không cấp qua 3V3.
+Khi nạp USB, tắt công tắc nhánh cấp 5V ngoài vào ESP32 để tránh ghép nguồn không
+kiểm soát; phần ngoại vi vẫn có thể dùng 5V ngoài và chung GND theo mạch thực tế.
+Đo điện áp tại GPIO1 trước khi dùng: không đưa AO 5V trực tiếp vào GPIO.
+
+## Logic báo cháy và chống ngập
+
+- Báo cháy khi **MQ-2 vượt ngưỡng sau warm-up HOẶC DS18B20 vượt ngưỡng nhiệt độ**,
+  giữ đủ 3 giây (chỉnh được). Nhiệt độ hoạt động ngay khi có mẫu hợp lệ, không đợi MQ.
+- Mặc định MQ-2: 1500mV tại ADC, hysteresis 150mV; nhiệt độ: 60°C, hysteresis 5°C.
+  Chỉ xóa báo khi MQ đã warm-up, cả hai thấp dưới ngưỡng reset đủ 10 giây.
+  Nếu DS18B20 mất/rút dây: LCD/web báo lỗi; mẫu sai không biến thành 0°C,
+  và không được dùng để xóa một báo cháy đang có. Không tự suy ra có cháy chỉ vì rút dây.
+- **Cháy không nâng cửa chống ngập.** Còi cháy luôn ưu tiên, không tắt khi cửa nâng xong.
+- Phao ổn định ở mức ướt 1000ms: báo ngập, nâng servo, còi ngập kêu ngắt quãng.
+  Sau thời gian nâng mặc định 2000ms: tắt riêng âm báo ngập, vẫn giữ cảnh báo và cửa nâng.
+  Nếu driver PWM báo lỗi, không coi nâng thành công và vẫn cho phép âm cảnh báo.
+- Không có cảm biến hành trình. `raised_assumed` / `closed_assumed` chỉ là vị trí ước tính
+  theo lệnh/góc và thời gian. Kẹt cơ khí hoặc servo không cấp nguồn không được tự phát hiện.
+- Khi phao khô đủ debounce + dry hold mặc định 3000ms, có thể bấm **Lower gate · dry only**.
+  Cửa không tự hạ khi nước rút. ESP32 kiểm tra lại phao và từ chối reset khi còn ướt,
+  chưa ổn định, đang mô phỏng ngập hoặc đang chờ hết báo. Nước trở lại sẽ nâng lại.
+- Mỗi lần boot, đợi mẫu phao ổn định trước khi phát lệnh vị trí servo. Boot khi đang ướt
+  sẽ nâng, không phát lệnh đóng trước. Sau boot khi khô, firmware đặt vị trí đóng đã cài;
+  trạng thái chốt cửa không được lưu xuyên mất nguồn.
+- Task giám sát độc lập Wi-Fi/AI. DS18B20 chuyển đổi không chờ chặn 750ms; LCD có task riêng.
+  LCD dùng bộ I2C khác camera SCCB, servo dùng LEDC timer1/channel2 khác camera timer0/channel0.
+
+Đây là mô hình demo, không phải hệ báo cháy/chống ngập được chứng nhận. MQ-2 cần
+conditioning theo nhà sản xuất; warm-up mặc định 120 giây không thay thời gian này.
+Ngưỡng mV cần chỉnh theo nền không khí sạch; không coi mV là ppm.
+
+## Nạp và cấu hình
+
+1. Deploy backend mới trước khi nạp: hỗ trợ `safety_version=2`, giữ tương thích firmware v1.
+   Không thay token, DB hoặc API AI. Backend vẫn một worker/replica như trước.
+2. Arduino IDE: **ESP32S3 Dev Module**, Flash **16MB**, **OPI PSRAM**, **USB CDC enabled**,
+   partition APP ít nhất **3MB**. Chọn đúng COM đang xuất hiện.
+3. Library Manager: **WebSockets** (Markus Sattler), **ArduinoJson 7**, **WiFiManager**,
+   **OneWire** (Paul Stoffregen), **DallasTemperature** (Miles Burton).
+   PlatformIO đã ghim phiên bản. Không dùng `ESP32Servo` hoặc `LiquidCrystal_I2C` trong sketch này:
+   driver PWM và LCD PCF8574 đã nằm trong `BoardHardware.h`.
+4. Giữ `config.h` riêng đã có token/CA và pin camera; nạp sketch từ đúng thư mục.
+   Tắt Serial Monitor đang giữ COM. Mã không xóa Wi-Fi NVS đã lưu.
+5. Nếu dùng PlatformIO: `pio run -e esp32s3_camera`; nạp bằng
+   `pio run -e esp32s3_camera -t upload --upload-port COMx`.
+6. Serial 115200: xem dòng `PCB v2.1.1 ... monitoring started`, LCD online 0x27/0x3f,
+   camera PID/UXGA, Wi-Fi connected và Server ready. LCD không phát hiện vẫn chạy các phần khác.
+   LCD driver dành cho backpack PCF8574 phổ biến: RS=P0, RW=P1, EN=P2, BL=P3, D4..7=P4..7.
+   Nếu địa chỉ/pin backpack khác, cần sửa driver theo module thực tế.
+7. Wi-Fi như trước: AP `ParkingCam-Setup-XXXXXX`, mật khẩu `parking123`, trang
+   `http://192.168.4.1`. Giữ BOOT 3 giây khi đang chạy để đổi mạng. Khi offline 30 giây,
+   mở portal; Save mạng hoặc restart để thử lại mạng cũ. Không có vòng reconnect tranh portal.
+8. Mở web local, tab **Devices** (`/devices`). Kiểm tra ADC/nhiệt độ, phao, LCD và gate.
+   Mở **Sensor thresholds & warm-up** để chỉnh ngưỡng, chiều phao, góc và thời gian servo.
+   Cấu hình lưu backend và NVS; chờ config version được ACK. Firmware cũ chưa nhận được
+   các chức năng phao/gate cho tới khi nạp bản mới.
+9. Đầu tiên tháo liên kết cơ khí servo để chỉnh góc: mặc định đóng 10°, nâng 100°,
+   xung 500–2500us/50Hz. Góc tăng không nhất thiết là nâng với cơ cấu của anh; có thể đổi ngược.
+   Thay góc có thể quay servo ngay. Lắp lại sau khi kiểm tra không chạm hành trình/cản cơ khí.
+
+LCD16x2 dùng chữ không dấu: PARKING MONITOR, MQ2 WARMUP, TEMP SENSOR ERR,
+FIRE ALERT, FLOOD ALERT, FIRE + FLOOD và TEST. Dòng dưới luân phiên nhiệt độ/MQ-2
+với trạng thái cửa khi đang báo. `GATE UP*` là ước tính, không có phản hồi vị trí.
+
+## Camera và web giữ nguyên
+
+Chụp thủ công **Test camera**, ảnh gần nhất, **Analyze AI**, các ô đỗ/biển số/thời gian,
+mô hình 3D và khảo sát curbside vẫn dùng luồng hiện có. Sensor chỉ cập nhật telemetry,
+không tự ghi trạng thái ô đỗ hoặc phiên tính phí.
+
+Automatic capture mặc định tắt, chu kỳ mặc định **60 giây**, chỉnh 15–3600 giây.
+Photo only hoặc Photo + AI + parking update. Lịch do backend điều khiển, ESP32 không
+có vòng tự chụp mỗi phút riêng. Save/bật lịch đợi đủ một chu kỳ; bận thì bỏ qua, không chụp bù.
+Giữ cấu hình tự động sẵn có trong DB khi nâng cấp. Tắt lịch khi kết thúc demo để dừng gọi AI.
+
+| API sau base backend | Công dụng |
 |---|---|
-| MQ-2 VCC / GND | Nguồn ngoài ổn áp 5 V / GND chung |
-| MQ-2 AO | Điện trở 10 kΩ → nút ADC → GPIO1; thêm 10 kΩ từ nút ADC xuống GND |
-| MQ-135 VCC / GND | Nguồn ngoài ổn áp 5 V / GND chung |
-| MQ-135 AO | Điện trở 10 kΩ → nút ADC → GPIO2; thêm 10 kΩ từ nút ADC xuống GND |
-| Hai chân DO | Không nối |
-| GPIO21 | Qua điện trở 1 kΩ tới B transistor PN2222A / 2N2222 |
-| B transistor | Thêm điện trở 10 kΩ xuống GND để còi tắt khi khởi động |
-| E transistor | GND chung |
-| C transistor | Chân âm còi TMB12A05 |
-| Chân dương còi | +5 V nguồn ngoài |
-| Diode 1N4148 | Mắc song song còi: cathode có vạch vào +5 V; anode vào C/âm còi |
-| ESP32 | Cấp USB; nối GND ESP32 với GND nguồn ngoài |
+| GET/PUT `/api/cameras/garage-1/control` | Đọc/lưu cấu hình, telemetry, event, ACK |
+| POST `/api/cameras/garage-1/command` | `test_alarm`, `silence`, `resume`, `test_flood`, `reset_gate` |
 
-Chuẩn bị: 4 điện trở 10 kΩ cho 2 cầu chia áp; 1 điện trở 10 kΩ kéo B xuống GND;
-1 điện trở 1 kΩ; 1 transistor; 1 diode; dây/breadboard; nguồn ngoài 5 V / 2 A.
-Có thể thêm 100 nF từ mỗi chân ADC xuống GND và tụ 100 µF trên nguồn ngoài gần module.
-Không lấy nguồn heater MQ từ GPIO/3V3. Không nối AO 5 V trực tiếp vào ESP32.
-Hai nguồn chỉ nối chung GND; không chập +5 V nguồn ngoài vào VBUS/5V của ESP32 khi đang cấp USB.
-Kiểm tra đúng chân B/C/E theo linh kiện thực tế, không suy ra từ hướng vỏ transistor.
+`test_alarm`: còi cháy giả lập 10s, không quay servo. `test_flood`: mô phỏng ngập 10s,
+**có nâng cửa**, sau đó vẫn giữ cửa nâng tới reset khi khô. `silence`: im còi 60s,
+không xóa báo hoặc hạ cửa. `resume`: hết im tạm. Test hết không xóa tín hiệu thật.
+HTTP202 là đã gửi; `applied` chỉ xác nhận firmware đã áp dụng lệnh, không xác nhận
+cơ cấu tới vị trí. `rejected` kèm lý do khi firmware chặn hạ cửa. Thiết bị firmware v1 không nhận
+lệnh mới cho tới khi nạp và thông báo v2.
 
-Các pin này trống theo pin camera hiện tại của dự án. Firmware có kiểm tra xung đột
-với toàn bộ pin camera lúc biên dịch. Nếu board không đưa GPIO1/2/21 ra chân cắm,
-phải chọn lại theo sơ đồ board trước khi đấu. Ngắt nguồn trước khi cắm dây.
+API cần X-Camera-Token; web proxy thêm server-side, không đưa token vào bundle.
+Telemetry mỗi 5 giây và khi báo/cửa đổi trạng thái; offline hoặc quá 15s coi là stale.
+Telegram phân biệt cháy/nhiệt, ngập và TEST; deduplicate theo episode, cháy mới khi
+đang ngập vẫn tạo thông báo riêng. Có retry tối đa mỗi 30s khi báo còn active;
+lỗi mạng mơ hồ vẫn có thể gửi trùng. Không có hàng đợi báo đã hết trong lúc offline.
 
-## Nạp Arduino IDE
+## Trình tự test phần cứng
 
-1. Cài **esp32 by Espressif Systems**. Chọn **ESP32S3 Dev Module**, Flash **16 MB**,
-   PSRAM **OPI PSRAM**, **USB CDC On Boot: Enabled**, partition APP ít nhất **3 MB**.
-   Chọn đúng cổng COM hiện xuất hiện của board; không mặc định COM9 nếu Windows đổi số.
-2. Thư viện: **WebSockets** (Markus Sattler / Links2004), **ArduinoJson 7**, **WiFiManager**.
-   `Preferences`, `esp_camera` đi theo core; không cần ESP32Servo hoặc LiquidCrystal_I2C cho sketch này.
-3. Mở `.ino` trong đúng thư mục, giữ `config.h` hiện có. Nạp khi không mở Serial Monitor khác
-   đang giữ cổng. Nếu cần download mode: giữ BOOT, nhấn RESET, thả BOOT rồi chọn lại cổng.
-4. Serial Monitor 115200. Dòng khởi động phải có `MQ sensors and local buzzer started`;
-   sau Wi-Fi/NTP phải có `Server ready`.
-5. Cấu hình Wi-Fi như trước: AP `ParkingCam-Setup-XXXXXX`, mật khẩu `parking123`,
-   mở `http://192.168.4.1`; Wi-Fi 2.4 GHz. Giữ BOOT 3 giây **khi đang chạy** để đổi mạng.
+| Bước | Thử | Kết quả cần quan sát |
+|---|---|---|
+| 1 | Bật khi khô, DS18B20 đã nối | LCD có số nhiệt, MQ warm-up; servo đóng sau debounce |
+| 2 | Nâng phao bằng tay, chưa đổ nước | Raw level đổi, chỉnh đúng LOW/HIGH báo ướt |
+| 3 | Giữ phao ướt | Sau debounce cửa nâng; hết travel còi ngập im, cảnh báo vẫn còn |
+| 4 | Bấm Lower gate khi ướt qua API | Firmware rejected, cửa giữ nâng |
+| 5 | Hạ phao, chờ khô/clear rồi Lower gate | Hạ cửa; không tự hạ trước lệnh |
+| 6 | Test alarm, Silence, Resume | Không nâng cửa; còi test đúng 10s, im tạm không xóa báo |
+| 7 | Test flood | Ghi rõ TEST, nâng cửa, giữ nâng sau hết test tới reset |
+| 8 | Nhiệt vượt ngưỡng tạm thấp ở môi trường an toàn | Báo sau hold; không nâng cửa; đặt lại ngưỡng sau test |
+| 9 | MQ ADC qua ngưỡng đã hiệu chỉnh | Báo sau hold; không dùng lửa/khí nguy hiểm để demo |
+| 10 | Rút DS18B20 | TEMP SENSOR ERR, giá trị unavailable, không xóa báo cháy đang có |
+| 11 | Cháy và ngập đồng thời | Cửa nâng do ngập, còi cháy tiếp tục sau hết travel |
+| 12 | Tắt Wi-Fi | LCD/còi/phao/servo vẫn chạy, web stale; reconnect gửi trạng thái hiện tại |
+| 13 | Test camera + Analyze AI rồi lịch 60s | Ảnh mới/AI/3D hoạt động; camera không làm đứng sensor |
+| 14 | Reset khi phao ướt | Không phát lệnh đóng trước khi nâng; ngưỡng/Wi-Fi còn lưu |
 
-Nếu log báo `sta is connecting, cannot set config`, nạp bản sửa Wi-Fi mới:
-firmware dừng lượt kết nối cũ trước khi áp dụng mật khẩu mới và không gọi reconnect
-định kỳ khi trang Setup đang mở. Khi mất Wi-Fi, driver thử khôi phục trước; sau
-30 giây mở Setup ổn định. Khi Setup đã mở, Save lại mạng hoặc reset để thử mạng đã lưu.
+Chưa thực hiện những bước phần cứng này trên mạch đã lắp. Tới lúc có phao cần ghi
+kết quả thực tế, không coi build/test giả lập là chứng minh servo hay cảm biến đã hoạt động.
 
-## Backend và web
-
-Deploy backend mới trước khi nạp firmware mới. `ensure_schema()` tự tạo bảng mới
-`camera_controls`, `device_events`; không xóa dữ liệu phiên cũ. Giữ nguyên biến môi trường
-DB, OpenAI, Telegram và `CAMERA_WS_TOKEN`; không đưa token vào frontend bundle.
-Vẫn dùng **một worker / một replica**. Backend có task scheduler trong lifespan,
-không cần thêm cron bên ngoài. Đảm bảo host không sleep khi muốn chụp liên tục.
-
-Frontend chạy `npm install` nếu chưa có dependencies, rồi `npm run dev`.
-Mở `http://127.0.0.1:5173`. Tab **Overview** hiển thị ảnh và mô hình bãi đỗ;
-tab **Devices** (`/devices`) chứa cảm biến, còi và lịch chụp tự động.
-Proxy Vite lấy token server-side từ `backend/.env.camera`
-như trước; backend đích vẫn là `https://iota-api-ctxt6.ondigitalocean.app/ai-iot`.
-Điều khiển qua các route được cho phép, yêu cầu same-origin và action header.
-
-| Route mới, sau base backend | Chức năng |
-|---|---|
-| `GET /api/cameras/garage-1/control` | Cấu hình, telemetry, log báo và ack lệnh |
-| `PUT /api/cameras/garage-1/control` | Lưu toàn bộ cấu hình đã validate |
-| `POST /api/cameras/garage-1/command` | `{"action":"test_alarm"}`, `silence`, `resume` |
-
-Các route trên cần `X-Camera-Token` nếu gọi bằng Postman; web local proxy tự thêm.
-HTTP 202 nghĩa là đã gửi lệnh; chỉ khi `last_command.status=applied` mới có ack của ESP32.
-`telemetry.config_version` khớp `version` thì cấu hình sensor đã được firmware nhận.
-Telemetry gửi mỗi 5 giây và khi đổi báo; báo tại ESP32 không đợi Telegram.
-Telegram lỗi được thử lại tối đa mỗi 30 giây khi sự kiện vẫn đang hoạt động.
-Backend ghi nhớ episode đã gửi thành công; lỗi mạng với kết quả gửi không rõ vẫn có thể
-tạo tin trùng khi retry. Nếu báo xảy ra rồi hết hoàn toàn trong lúc mất mạng, không có
-hàng đợi sự kiện offline trên ESP32 để gửi lại sau đó.
-
-## Chuẩn bị và demo
-
-1. Kiểm tra sơ đồ, bật nguồn, cho sensor ổn định trong không khí sạch. Mặc định code
-   bỏ qua ngưỡng trong 120 giây đầu, nhưng đây chỉ là thời gian đợi khởi động.
-   Datasheet MQ-2/MQ135 yêu cầu conditioning ban đầu **hơn 48 giờ** ở điều kiện test;
-   120 giây không thay thế bước này. Quan sát mV nền và chỉnh ngưỡng cao hơn nền ổn định.
-   Cầu chia áp làm mV hiển thị xấp xỉ bằng nửa AO; không coi mV là ppm.
-2. **Test camera** → thấy ảnh mới → **Analyze AI** → xem trạng thái, biển số đọc được và 3D.
-3. Bật **Automatic capture**, 60 giây, Photo + AI, Save. Đổi vị trí xe trước lượt tiếp theo;
-   xác nhận ảnh mới và trạng thái đổi. Tắt chế độ tự động khi kết thúc demo để dừng gọi AI.
-4. **Test alarm · 10 s** → kiểm tra còi, TEST ALARM trên web và tin Telegram TEST.
-   Bấm Silence → báo vẫn còn nhưng im còi; Resume → kêu lại. Nút này không kiểm tra
-   độ nhạy MQ; muốn kiểm tra đường ADC không dùng lửa: rút AO, dùng biến trở 10 kΩ
-   giữa 3V3/GND, chân giữa qua chính cầu chia áp đã vẽ, xoay qua ngưỡng tạm thấp phù hợp.
-   Đo điện áp và không vượt 3.3 V tại GPIO; trả lại ngưỡng/đấu dây sau thử.
-5. Kiểm tra ngưỡng OR: từng kênh riêng có thể kích hoạt; lên cao đủ 3 giây mới báo,
-   xuống thấp đủ 10 giây mới hết. Silence hết 60 giây phải tự kêu lại nếu tín hiệu còn cao.
-6. Tắt Wi-Fi khi tín hiệu ADC đang cao: còi vẫn chạy; web stale. Bật lại Wi-Fi:
-   WS tự reconnect, gửi trạng thái hiện tại, không phát lại ảnh cũ.
-7. Sau reset: Wi-Fi và ngưỡng còn lưu; warm-up chạy lại. Scheduler còn cấu hình trong DB.
-
-Chưa thể kết luận độ nhạy hoặc độ chính xác trên phần cứng chỉ từ test phần mềm.
-Hệ thống hiện theo dõi phiên bằng biển số đọc được; một lần đọc mất biển số có thể chia
-phiên đỗ. Không trình bày cơ chế grace trong bài báo như tính năng đã triển khai.
-Các API nghiệp vụ cũ chưa có hệ thống đăng nhập hoàn chỉnh: dùng trong phạm vi demo đã giới hạn.
-
-## Bằng chứng kiểm tra phần mềm
+## Kiểm tra camera trước đây
 
 ### Ảnh xuất hiện mảng xanh/đen ở cuối khung hình
 
@@ -176,16 +203,15 @@ Nếu đã vẽ ô đỗ hoặc dải curb theo ảnh bị lật trước đây,
 vẽ/lưu lại vùng tương ứng trong Parking area trước khi chạy AI/tự động phân tích.
 Thay đổi hướng ảnh không tự thay tọa độ các vùng đã lưu. Chỉnh hướng không sửa mất nét.
 
-Bản tích hợp được kiểm tra bằng 116 test backend, 15 test frontend unit và 23 test
-trình duyệt Edge với API/AI/Telegram giả lập. Firmware PlatformIO đã biên dịch thành công
-với Arduino ESP32 2.0.17 (platform espressif32 6.12.0) và các dependency đã ghim phiên bản.
-`firmware/esp32_camera/tests/safety_logic.cpp` có bốn nhóm assertion lúc biên dịch:
-warm-up/hold/hysteresis, từng kênh cảm biến và debounce, độc lập test/silence/báo thật,
-và tràn bộ đếm thời gian. Đây không thay thế kiểm tra ADC/còi trên mạch đã đấu.
+## Kiểm tra phần mềm của bản PCB
 
-## Nguồn thông số linh kiện
+- PlatformIO ESP32-S3 Arduino core 2.0.17: biên dịch firmware đầy đủ.
+- 8 nhóm assertion C++: warm-up/OR/hysteresis, lỗi nhiệt, phao/debounce, startup ướt,
+  báo đồng thời, chốt cửa/reset, test/mute, rollover và lỗi PWM/calibration.
+- Backend: 127 test với SQLite tạm và AI/Telegram giả lập.
+- Frontend: production build, 15 unit test và 27 test Edge với API giả lập gồm cấu hình
+  phao/góc/nhiệt, ngập, trạng thái ước tính, lệnh reset bị từ chối và dữ liệu stale.
 
-- [Winsen MQ-2: 5 V heater, preheat >48 h](https://www.winsen-sensor.com/sensors/combustible-sensor/mq2.html).
-- [Winsen MQ135 manual](https://www.winsen-sensor.com/manual/mq135.html).
-- [TMB12A05 active 5 V buzzer, 30 mA](https://www.lcsc.com/product-detail/Buzzers_YUEXIN_C781860.html).
-- [Espressif Arduino ADC API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/adc.html).
+Nguồn driver: [DallasTemperature](https://github.com/milesburton/Arduino-Temperature-Control-Library),
+[OneWire](https://github.com/PaulStoffregen/OneWire),
+[Espressif LEDC](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/peripherals/ledc.html).

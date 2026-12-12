@@ -34,11 +34,21 @@ class DeviceSettings(BaseModel):
     warmup_seconds: int = Field(default=120, ge=30, le=3600)
     trigger_seconds: int = Field(default=3, ge=1, le=30)
     clear_seconds: int = Field(default=10, ge=3, le=120)
+    temperature_threshold_c: float = Field(default=60, ge=30, le=100)
+    temperature_hysteresis_c: float = Field(default=5, ge=1, le=20)
+    float_wet_level: Literal[0, 1] = 0
+    float_debounce_ms: int = Field(default=1000, ge=200, le=5000)
+    float_clear_ms: int = Field(default=3000, ge=1000, le=30000)
+    servo_closed_angle: int = Field(default=10, ge=0, le=180)
+    servo_raised_angle: int = Field(default=100, ge=0, le=180)
+    servo_travel_ms: int = Field(default=2000, ge=500, le=10000)
 
     @model_validator(mode="after")
     def thresholds(self):
         if min(self.mq2_threshold_mv, self.mq135_threshold_mv) <= self.hysteresis_mv:
             raise ValueError("Thresholds must exceed hysteresis")
+        if self.servo_closed_angle == self.servo_raised_angle:
+            raise ValueError("Closed and raised servo angles must differ")
         return self
 
 
@@ -48,7 +58,19 @@ class Telemetry(BaseModel):
     config_version: str = Field(default="", max_length=32)
     uptime_seconds: int = Field(ge=0, le=4294967295)
     mq2_mv: int = Field(ge=0, le=3300)
-    mq135_mv: int = Field(ge=0, le=3300)
+    mq135_mv: int | None = Field(default=None, ge=0, le=3300)  # Legacy v1 firmware only.
+    hardware_profile: Literal["legacy-mq", "pcb-v2.1.1-float"] = "legacy-mq"
+    temperature_c: float | None = Field(default=None, ge=-55, le=125)
+    temperature_valid: bool | None = None
+    float_level: Literal[0, 1] | None = None
+    float_ready: bool = False
+    float_wet: bool = False
+    flood_alarm: bool = False
+    flood_test: bool = False
+    gate_state: Literal["unknown", "closing", "closed_assumed", "raising", "raised_assumed", "fault"] = "unknown"
+    gate_angle: int | None = Field(default=None, ge=0, le=180)
+    servo_ok: bool | None = None
+    lcd_ok: bool | None = None
     warming_up: bool
     sensor_alarm: bool
     test_alarm: bool
@@ -60,8 +82,15 @@ class Telemetry(BaseModel):
 
     @model_validator(mode="after")
     def alarm_identity(self):
-        if (self.sensor_alarm or self.test_alarm) and not self.alarm_id:
+        if (self.sensor_alarm or self.test_alarm or self.flood_alarm or self.flood_test) and not self.alarm_id:
             raise ValueError("An active alarm needs an episode ID")
+        if self.hardware_profile == "pcb-v2.1.1-float":
+            required = {"temperature_c", "temperature_valid", "float_level", "float_ready", "float_wet",
+                        "flood_alarm", "flood_test", "gate_state", "gate_angle", "servo_ok", "lcd_ok"}
+            if not required.issubset(self.model_fields_set):
+                raise ValueError("PCB firmware must report all peripheral states")
+            if self.temperature_valid != (self.temperature_c is not None):
+                raise ValueError("Temperature validity must agree with its value")
         return self
 
 
@@ -83,6 +112,11 @@ def ensure_control(db, device_id):
             row = db.scalar(select(CameraControl).where(CameraControl.device_id == device_id).with_for_update())
             if row is None:
                 raise
+    # Add new JSON settings to existing rows without replacing schedules or old thresholds.
+    normalized = DeviceSettings.model_validate(row.settings).model_dump()
+    if normalized != row.settings:
+        row.settings = normalized
+        row.version = uuid4().hex
     return row
 
 
@@ -114,12 +148,13 @@ def store_telemetry(device_id, report):
     with SessionLocal() as db:
         row = ensure_control(db, device_id)
         previous = row.telemetry or {}
-        active = report.sensor_alarm or report.test_alarm
-        changed = (previous.get("sensor_alarm"), previous.get("test_alarm"), previous.get("alarm_id")) != (
-            report.sensor_alarm, report.test_alarm, report.alarm_id)
-        if changed and (active or previous.get("sensor_alarm") or previous.get("test_alarm")):
+        alarm_fields = ("sensor_alarm", "test_alarm", "flood_alarm", "flood_test")
+        active = any(getattr(report, key) for key in alarm_fields)
+        changed = any(bool(previous.get(key)) != getattr(report, key) for key in alarm_fields)
+        changed = changed or previous.get("alarm_id") != report.alarm_id
+        if changed and (active or any(previous.get(key) for key in alarm_fields)):
             db.add(DeviceEvent(device_id=device_id, created_at=now(),
-                               kind="alarm_test" if report.test_alarm else "alarm_on" if active else "alarm_clear",
+                               kind="alarm_test" if report.test_alarm or report.flood_test else "alarm_on" if active else "alarm_clear",
                                details=report.model_dump(exclude={"type"})))
             db.flush()
             # Keep at most 100 transition events per device, never an unbounded stream of samples.
@@ -171,10 +206,20 @@ class DeviceRuntime:
                 self.notice_attempts[key] = monotonic()
                 # Bounded to one recent attempt per device; no credentials or images in messages.
                 self.notice_attempts = {k: v for k, v in self.notice_attempts.items() if v > monotonic() - 300}
-                label = "TEST ALARM — simulated" if report.test_alarm and not report.sensor_alarm else "SMOKE / GAS ALERT — inspect the area"
-                text = (f"{label}\nCamera: {connection.device_id}\n"
-                        f"MQ-2 ADC: {report.mq2_mv} mV; MQ-135 ADC: {report.mq135_mv} mV\n"
-                        "Prototype sensor indication; not confirmation of a fire.")
+                real_flood = report.flood_alarm and (not report.flood_test or report.float_wet)
+                labels = []
+                if report.sensor_alarm:
+                    labels.append("SMOKE / TEMPERATURE ALERT" if report.hardware_profile != "legacy-mq" else "SMOKE / GAS ALERT")
+                if real_flood:
+                    labels.append("FLOOD ALERT")
+                if not labels:
+                    labels.append("TEST ALARM — simulated fire / flood")
+                temperature = f"{report.temperature_c:.1f} C" if report.temperature_valid else "unavailable"
+                detail = (f"Temperature: {temperature}; float: {'wet' if report.float_wet else 'dry' if report.float_ready else 'unknown'}\n"
+                          f"Gate: {report.gate_state} (timed estimate, no position feedback)\n") if report.hardware_profile != "legacy-mq" else f"MQ-135 ADC: {report.mq135_mv} mV\n"
+                text = (f"{' + '.join(labels)}\nCamera: {connection.device_id}\n"
+                        f"MQ-2 ADC: {report.mq2_mv} mV\n{detail}"
+                        "Inspect the model. Prototype indications do not confirm a fire or gate position.")
                 try:
                     delivered = await telegram.send_message(text)
                 except Exception:

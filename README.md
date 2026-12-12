@@ -1,6 +1,6 @@
 # Smart Parking Garage
 
-A FastAPI backend and ESP32-S3 camera with configurable parking regions, AI plate/occupancy analysis, curbside gap surveys and an interactive React/3D dashboard. Fixed-space visits support billing, monthly passes and Telegram events. MQ-2/MQ-135 inputs drive a local TMB12A05 buzzer independently of the cloud, with telemetry and test controls on the web. See the [complete demo setup and wiring](docs/demo-setup.md).
+A FastAPI backend and ESP32-S3 camera with configurable parking regions, AI plate/occupancy analysis, curbside gap surveys and an interactive React/3D dashboard. Fixed-space visits support billing, monthly passes and Telegram events. The original PCB now combines an I2C LCD1602, DS18B20, MQ-2, a two-wire float on GPIO42, a timed flood-gate servo and an external GPIO40 buzzer driver. Local fire/flood logic works independently of the cloud, with telemetry, calibration and guarded gate controls on the web. See the [complete demo setup and wiring](docs/demo-setup.md).
 
 ```
 backend/   FastAPI + SQLAlchemy (MySQL) + OpenAI + Telegram
