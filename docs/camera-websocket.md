@@ -140,8 +140,10 @@ Source: `firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino`.
    portal on startup if the saved network fails, or after 30 seconds offline during
    operation. A successful connection closes an automatic fallback portal. Opening
    setup does not erase the saved credentials; saving a network replaces them.
-   The automatic fallback also retries the saved network when no phone/laptop is
-   connected to its setup AP, so the camera can recover after a router outage.
+   The driver retries a lost connection until the 30-second setup fallback starts.
+   Once Setup is open, it owns Wi-Fi exclusively: save the same/new network there,
+   or restart the board to retry the stored network. No background reconnect loop
+   runs inside the portal, so a new password can be applied without STA-busy errors.
 7. Wait for `Server ready`, then call the POST trigger. Check Serial Monitor and the
    normal web dashboard. Capture starts only for a `capture` command, not arbitrary
    incoming status or heartbeat messages.

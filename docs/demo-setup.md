@@ -73,6 +73,11 @@ phải chọn lại theo sơ đồ board trước khi đấu. Ngắt nguồn tr�
 5. Cấu hình Wi-Fi như trước: AP `ParkingCam-Setup-XXXXXX`, mật khẩu `parking123`,
    mở `http://192.168.4.1`; Wi-Fi 2.4 GHz. Giữ BOOT 3 giây **khi đang chạy** để đổi mạng.
 
+Nếu log báo `sta is connecting, cannot set config`, nạp bản sửa Wi-Fi mới:
+firmware dừng lượt kết nối cũ trước khi áp dụng mật khẩu mới và không gọi reconnect
+định kỳ khi trang Setup đang mở. Khi mất Wi-Fi, driver thử khôi phục trước; sau
+30 giây mở Setup ổn định. Khi Setup đã mở, Save lại mạng hoặc reset để thử mạng đã lưu.
+
 ## Backend và web
 
 Deploy backend mới trước khi nạp firmware mới. `ensure_schema()` tự tạo bảng mới
