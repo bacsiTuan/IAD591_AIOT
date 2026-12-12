@@ -32,3 +32,12 @@ test("requires explicit action header and a server-side credential", () => {
 test("does not change non-camera API requests", () => {
   assert.equal(cameraRequestError({ url: "/api/parking/status", method: "GET", headers: {} }, false), null);
 });
+test("layout saves need same-origin action and server token; reads do not expose the reference without a key", () => {
+  const save = { ...request("/api/parking/layout", { "x-camera-action": "layout" }), method: "PUT" };
+  assert.equal(cameraRequestError(save, true), null);
+  assert.equal(cameraRequestError(save, false)[0], 503);
+  assert.equal(cameraRequestError({...save,headers:{...save.headers,origin:"https://example.com"}},true)[0],403);
+  assert.equal(cameraRequestError({...save,headers:{...save.headers,"x-camera-action":undefined}},true)[0],403);
+  assert.equal(cameraRequestError({url:"/api/parking/layout",method:"GET",headers:{}},false),null);
+  assert.equal(cameraRequestError({url:"/api/parking/layout/image.jpg?version=v1",method:"GET",headers:{}},false)[0],503);
+});

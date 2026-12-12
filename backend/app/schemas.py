@@ -84,6 +84,8 @@ class SessionOut(BaseModel):
 
 class SlotStatus(BaseModel):
     slot: int
+    name: str | None = None
+    points: list[list[float]] | None = None
     occupied: bool
     plate: str | None
     blocker: str | None = None
@@ -96,6 +98,7 @@ class SlotStatus(BaseModel):
 
 
 class StatusResponse(BaseModel):
+    layout: dict | None = None
     updated_at: datetime | None
     server_time: datetime
     occupied_count: int

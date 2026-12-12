@@ -12,6 +12,8 @@ from app.models import STATUS_ACTIVE, ParkingSession, Snapshot
 from app.schemas import CarHistory, CarSummary, SessionOut, SlotStatus, StatusResponse
 from app.services.billing import calculate_fee, is_parked, minutes_between
 from app.services.release import MANUAL_SOURCE
+from app.services.layouts import metadata
+from app.models import ParkingLayout
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
@@ -57,6 +59,7 @@ def health():
 
 @router.get("/parking/status", response_model=StatusResponse)
 def parking_status(db: Session = Depends(get_db)):
+    layout = metadata(db.get(ParkingLayout, 1))
     now = datetime.now().replace(microsecond=0)
     latest = db.scalars(select(Snapshot).order_by(Snapshot.id.desc()).limit(1)).first()
     active = db.scalars(
@@ -66,7 +69,8 @@ def parking_status(db: Session = Depends(get_db)):
     latest_slots = {s["slot"]: s for s in (latest.slots if latest else [])}
 
     slots: list[SlotStatus] = []
-    for n in range(1, SLOT_COUNT + 1):
+    for region in layout["slots"]:
+        n = region["slot"]
         session = by_slot.get(n)
         reading = latest_slots.get(n, {})
         blocker = reading.get("blocker")
@@ -95,13 +99,16 @@ def parking_status(db: Session = Depends(get_db)):
             )
 
     occupied = sum(1 for s in slots if s.occupied)
+    for s, region in zip(slots, layout["slots"]):
+        s.name, s.points = region["name"], region["points"]
     blocked = sum(1 for s in slots if s.blocker and not s.occupied)
     return StatusResponse(
+        layout=layout,
         updated_at=_last_scan_time(db),
         server_time=now,
         occupied_count=occupied,
         blocked_count=blocked,
-        free_count=SLOT_COUNT - occupied - blocked,
+        free_count=len(slots) - occupied - blocked,
         slots=slots,
     )
 

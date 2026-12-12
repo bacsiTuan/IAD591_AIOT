@@ -15,6 +15,7 @@ from app.config import MAX_IMAGE_BYTES, get_settings
 from app.routers.parking import process_parking_image
 from app.services.cameras import CameraConnection, camera_hub, utc_now
 from app.services.camera_images import latest_jpeg, latest_metadata, save_latest
+from app.services.layouts import get_layout
 
 router = APIRouter(prefix="/api/cameras", tags=["cameras"])
 log = logging.getLogger(__name__)
@@ -170,6 +171,9 @@ async def process_image(
         except Exception:
             # A dashboard-photo failure must not discard an otherwise valid parking scan.
             log.warning("Could not save latest photo for device %s", connection.device_id)
+        layout = await run_in_threadpool(get_layout)
+        if layout["configured"] and layout["device_id"] != connection.device_id:
+            raise HTTPException(409, "This camera is not assigned to the active parking area")
         result = await process_parking_image(data, "image/jpeg")
     except HTTPException as exc:
         # Provider errors can contain sensitive details. Expose a stable code only.

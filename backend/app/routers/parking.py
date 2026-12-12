@@ -11,6 +11,7 @@ from app.services import telegram
 from app.services.release import ReleaseResult, SlotAlreadyFree, release_slot
 from app.services.tracker import ScanResult, process_scan
 from app.services.vision import VisionError, analyze_image
+from app.services.layouts import get_layout
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/parking", tags=["parking"])
@@ -40,12 +41,15 @@ async def process_parking_image(data: bytes, content_type: str | None) -> CheckR
     if len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(413, "Image too large (max 10 MB)")
 
+    layout = await run_in_threadpool(get_layout)
     try:
         slots, raw = await analyze_image(data, content_type)
     except VisionError as exc:
         raise HTTPException(502, str(exc)) from exc
 
     async with _scan_lock:
+        if (await run_in_threadpool(get_layout))["version"] != layout["version"]:
+            raise HTTPException(409, "Parking layout changed during analysis. Analyze a new photo with the updated layout.")
         result = await run_in_threadpool(_process, slots, raw)
 
     # Sent after the DB commit; a Telegram failure never loses parking data.
@@ -73,7 +77,7 @@ def _release(slot: int, reason: str | None) -> ReleaseResult:
 
 @router.post("/slots/{slot}/release", response_model=ReleaseResponse)
 async def release_parking_slot(
-    slot: int = Path(..., ge=1, le=SLOT_COUNT, description="Slot number, 1 = leftmost"),
+    slot: int = Path(..., ge=1, le=32, description="Configured parking space ID"),
     body: ReleaseRequest | None = None,
 ):
     """Manually make a slot available: ends the car's session (billed now), clears an object
@@ -82,6 +86,8 @@ async def release_parking_slot(
     try:
         # Same lock as scans, so a release never interleaves with a scan being processed.
         async with _scan_lock:
+            if slot not in {s["slot"] for s in (await run_in_threadpool(get_layout))["slots"]}:
+                raise HTTPException(422, "Unknown parking space")
             result = await run_in_threadpool(_release, slot, reason)
     except SlotAlreadyFree as exc:
         raise HTTPException(409, str(exc)) from exc

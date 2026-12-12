@@ -4,9 +4,11 @@ const CAMERA_PATH = /^\/api\/cameras\/[A-Za-z0-9_-]{1,64}\/(state|snapshot|lates
 
 export function cameraRequestError(request, hasToken) {
   const path = (request.url || "").split("?")[0];
-  if (!path.startsWith("/api/cameras")) return null;
+  const layout = path === "/api/parking/layout" || path === "/api/parking/layout/image.jpg";
+  if (!path.startsWith("/api/cameras") && !layout) return null;
   const match = path.match(CAMERA_PATH);
-  if (!match || !["GET", "POST"].includes(request.method)
+  if (layout ? !(request.method === "GET" || (request.method === "PUT" && path === "/api/parking/layout"))
+    : !match || !["GET", "POST"].includes(request.method)
       || (request.method === "POST") !== (match[1] === "snapshot")) {
     return [403, "This camera action is not available from the local dashboard."];
   }
@@ -27,7 +29,10 @@ export function cameraRequestError(request, hasToken) {
   if (request.method === "POST" && request.headers["x-camera-action"] !== "snapshot") {
     return [403, "Camera action header is required."];
   }
-  if (!hasToken) return [503, "Camera access is not configured on the local dashboard server."];
+  if (request.method === "PUT" && request.headers["x-camera-action"] !== "layout") {
+    return [403, "Layout action header is required."];
+  }
+  if (!hasToken && !(layout && request.method === "GET" && path === "/api/parking/layout")) return [503, "Camera access is not configured on the local dashboard server."];
   return null;
 }
 

@@ -119,6 +119,44 @@ other platforms (`npx playwright install chromium` if needed).
 
 ## API
 
+### Parking area calibration
+
+Open **Parking area** (`/configuration`) in the local dashboard. Use the latest saved
+camera snapshot, or upload a JPEG/PNG/WebP reference (up to 10 MB / 20 megapixels).
+Choose **Add space**, then click four corners in clockwise or counterclockwise order.
+Name each space, use **Redraw space** to adjust its corners without changing its ID,
+and press **Save parking area**. There can be 1–32 convex, non-overlapping spaces.
+The backend persists the reference image, normalized coordinates and a revision ID.
+Saving an outdated revision returns 409; removing a space with an active session also
+returns 409 until that session is released. Saving geometry does not end sessions.
+
+After saving, capture a fresh photo and press **Analyze AI**. Configured mode sends
+the original photo and a copy annotated with region IDs to vision. Detected ground
+centers use full-image `(x, y)` coordinates and are assigned to the polygons, so vertical,
+horizontal and angled arrangements share the same processing path. The overview
+shows a selectable map using those regions; the original garage model remains the
+default until the first configuration is saved. AI detection and plate reading still
+depend on visibility; calibration is not a guarantee of recognition accuracy.
+
+Keep camera position, orientation and framing fixed. A changed aspect ratio is rejected;
+camera movement at the same aspect ratio needs manual recalibration. Phone EXIF
+orientation is normalized before calibration/annotation. One active area/camera is
+supported per deployment; the configured Camera ID selects the overview camera.
+The same saved layout applies to Postman `POST /api/parking/check` and normal camera
+analysis. Changing a layout during analysis rejects the old scan before parking writes.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/parking/layout` | active layout metadata; default is the legacy four-space garage |
+| PUT | `/api/parking/layout` | authenticated multipart `config` (JSON: version, name, device_id, slots) plus optional `image` file; first save requires image |
+| GET | `/api/parking/layout/image.jpg?version=...` | authenticated reference JPEG matching the saved revision |
+
+Each slot is `{ "slot": 1, "name": "A1", "points": [[0.1,0.1],[0.4,0.1],[0.4,0.3],[0.1,0.3]] }`.
+Coordinates are normalized to the full reference image, with `(0,0)` at top left.
+Writes and reference-image reads require `X-Camera-Token`; the local proxy provides
+it on the server. No key goes into the browser. The local save action uses
+`X-Camera-Action: layout`. Backend startup creates `parking_layouts` automatically.
+
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/api/parking/check` | multipart field `image`: analyze, store, diff, notify |

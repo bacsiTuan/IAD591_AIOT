@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.config import SLOT_COUNT
 from app.models import STATUS_ACTIVE, ParkingSession, SlotRelease, Snapshot
+from app.models import ParkingLayout
+from app.services.layouts import metadata
 from app.services.subscriptions import active_subscriptions
 from app.services.tracker import TIME_FMT, _leave_message, close_session
 
@@ -104,11 +106,12 @@ def release_slot(
 
     by_slot = {s["slot"]: dict(s) for s in latest_slots}
     by_slot[slot] = _empty(slot)
+    layout = metadata(db.get(ParkingLayout, 1))
     db.add(
         Snapshot(
             captured_at=now,
-            slots=[by_slot.get(n, _empty(n)) for n in range(1, SLOT_COUNT + 1)],
-            raw_model_output={"source": MANUAL_SOURCE, "slot": slot, "reason": reason},
+            slots=[by_slot.get(s["slot"], _empty(s["slot"])) for s in layout["slots"]],
+            raw_model_output={"source": MANUAL_SOURCE, "slot": slot, "reason": reason, "layout_version": layout["version"]},
         )
     )
 

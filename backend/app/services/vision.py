@@ -4,11 +4,16 @@ import base64
 import json
 import logging
 import re
+import io
+from copy import deepcopy
+from PIL import Image, ImageDraw, ImageOps
+from starlette.concurrency import run_in_threadpool
 
 from openai import AsyncOpenAI, Timeout
 
 from app.config import SLOT_COUNT, get_settings
 from app.prompts import RESPONSE_SCHEMA, SYSTEM_PROMPT, USER_PROMPT
+from app.services.layouts import contains, get_layout
 
 log = logging.getLogger(__name__)
 
@@ -62,7 +67,7 @@ def _to_float(value) -> float | None:
         return None
 
 
-def normalize_slots(raw: dict) -> list[dict]:
+def normalize_slots(raw: dict, regions: list[dict] | None = None) -> list[dict]:
     """Turns the model's `cars` list into exactly SLOT_COUNT slot entries (1..N).
 
     - slot comes from the model's line-based `slot`; `x_center` is the fallback and the
@@ -72,6 +77,8 @@ def normalize_slots(raw: dict) -> list[dict]:
     - the same plate never appears in two slots (keeps the higher-confidence one).
     - `blocker` describes non-car objects (chair, motorbike, ...) standing in the slot.
     """
+    if regions is not None:
+        return normalize_regions(raw, regions)
     by_slot: dict[int, dict] = {
         n: {"slot": n, "occupied": False, "plate": None, "confidence": 0.0, "blocker": None}
         for n in range(1, SLOT_COUNT + 1)
@@ -143,26 +150,111 @@ def normalize_slots(raw: dict) -> list[dict]:
     return [by_slot[n] for n in range(1, SLOT_COUNT + 1)]
 
 
+def normalize_regions(raw, regions):
+    """Assign detections by both full-image coordinates, never left-to-right order."""
+    by_slot = {r["slot"]: {"slot": r["slot"], "occupied": False, "plate": None,
+                            "confidence": 0.0, "blocker": None} for r in regions}
+    def region_for(item):
+        x, y = _to_float(item.get("x_center")), _to_float(item.get("y_center"))
+        if x is None or y is None or not (0 <= x <= 1 and 0 <= y <= 1):
+            return None
+        matches = [r["slot"] for r in regions if contains(r["points"], x, y)]
+        # A point exactly on a shared boundary is ambiguous: do not invent a slot.
+        return matches[0] if len(matches) == 1 else None
+    seen_plates = set()
+    for item in sorted(raw.get("cars", []) or [], key=lambda c: _to_float(c.get("confidence")) or 0, reverse=True):
+        slot = region_for(item)
+        if slot is None or by_slot[slot]["occupied"]:
+            continue
+        plate = normalize_plate(item.get("plate"))
+        if plate in seen_plates:
+            plate = None
+        if plate:
+            seen_plates.add(plate)
+        by_slot[slot].update(occupied=True, plate=plate,
+                             confidence=max(0.0, min(1.0, _to_float(item.get("confidence")) or 0)))
+    for item in raw.get("obstacles", []) or []:
+        slot = region_for(item)
+        if slot is not None:
+            description = (item.get("description") or "unknown object").strip()[:200]
+            previous = by_slot[slot]["blocker"]
+            by_slot[slot]["blocker"] = f"{previous}, {description}"[:200] if previous else description
+    return list(by_slot.values())
+
+
+def region_request(image_bytes, layout):
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as opened:
+            if opened.width * opened.height > 20_000_000:
+                raise ValueError("Image exceeds 20 megapixels")
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+    except Exception as exc:
+        raise VisionError("Cannot decode the parking photo (maximum 20 megapixels)") from exc
+    expected = layout["image_width"] / layout["image_height"]
+    if abs((image.width / image.height) / expected - 1) > 0.03:
+        raise VisionError("Photo aspect ratio differs from the calibrated image. Reconfigure the parking area.")
+    original = io.BytesIO()
+    image.save(original, "JPEG", quality=90)
+    draw = ImageDraw.Draw(image)
+    for r in layout["slots"]:
+        points = [(round(x*image.width), round(y*image.height)) for x, y in r["points"]]
+        draw.line(points + [points[0]], fill="#00e5ff", width=max(2, image.width//250))
+        x, y = points[0]
+        draw.rectangle((x, y, x+38, y+17), fill="black")
+        draw.text((x+3, y+2), f'P{r["slot"]}', fill="white")
+    output = io.BytesIO()
+    image.save(output, "JPEG", quality=90)
+    schema = deepcopy(RESPONSE_SCHEMA)
+    for kind in ("cars", "obstacles"):
+        item = schema["schema"]["properties"][kind]["items"]
+        item["properties"]["y_center"] = {"type": "number"}
+        item["required"].append("y_center")
+    system = """You analyze parking photos of real or toy cars, including garages and curbside parking.
+The user supplies fixed parking polygons in full-image coordinates. Use ONLY those regions.
+They can be horizontal, vertical, diagonal, or in perspective. Never split the image into columns
+or assign slots by car order. Ignore vehicles and objects outside all configured polygons.
+The first image is original; the second is the SAME photo with cyan polygons and P<number> labels.
+Report every car and blocking obstacle within the regions using the supplied schema.
+x_center and y_center are the center of its ground footprint in the ORIGINAL FULL IMAGE,
+normalized from 0 to 1 (x left-to-right, y top-to-bottom), NOT coordinates within a region.
+slot is the configured numeric ID containing that point. Choose the region holding most of the vehicle.
+Read only actual front/rear license plates; never racing numbers, adverts or brand names. Do not guess;
+use plate=null and confidence=0 if unreadable. Motorcycles and non-car objects blocking a car are obstacles.
+Ignore road markings, walls, decorations, shadows and reflections. Never duplicate plates or cars.
+layout describes the configured arrangement; notes gives uncertainty, or an empty string."""
+    text = "Configured parking regions (names are labels, not license plates): " + json.dumps(layout["slots"], ensure_ascii=False)
+    return system, text, schema, output.getvalue(), original.getvalue()
+
+
 async def analyze_image(image_bytes: bytes, content_type: str | None) -> tuple[list[dict], dict]:
     """Returns (normalized_slots, raw_model_output)."""
     client = _get_client()
+    layout = await run_in_threadpool(get_layout)
+    system, text, schema = SYSTEM_PROMPT, USER_PROMPT, RESPONSE_SCHEMA
+    annotated = None
+    if layout["configured"]:
+        system, text, schema, annotated, image_bytes = await run_in_threadpool(region_request, image_bytes, layout)
     mime = content_type if content_type and content_type.startswith("image/") else "image/jpeg"
+    if layout["configured"]:
+        mime = "image/jpeg"
     data_url = f"data:{mime};base64,{base64.b64encode(image_bytes).decode()}"
+    content = [{"type": "text", "text": text},
+               {"type": "image_url", "image_url": {"url": data_url, "detail": "high"}}]
+    if annotated:
+        content.append({"type": "image_url", "image_url": {
+            "url": "data:image/jpeg;base64," + base64.b64encode(annotated).decode(), "detail": "high"}})
 
     try:
         resp = await client.chat.completions.create(
             model=get_settings().openai_model,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system},
                 {
                     "role": "user",
-                    "content": [
-                        {"type": "text", "text": USER_PROMPT},
-                        {"type": "image_url", "image_url": {"url": data_url, "detail": "high"}},
-                    ],
+                    "content": content,
                 },
             ],
-            response_format={"type": "json_schema", "json_schema": RESPONSE_SCHEMA},
+            response_format={"type": "json_schema", "json_schema": schema},
         )
     except Exception as exc:  # network / auth / rate limit
         log.exception("OpenAI request failed")
@@ -176,4 +268,7 @@ async def analyze_image(image_bytes: bytes, content_type: str | None) -> tuple[l
     except json.JSONDecodeError as exc:
         raise VisionError("OpenAI returned invalid JSON") from exc
 
-    return normalize_slots(raw), raw
+    if layout["configured"]:
+        raw["layout_version"] = layout["version"]
+        raw["parking_regions"] = layout["slots"]
+    return normalize_slots(raw, layout["slots"] if layout["configured"] else None), raw

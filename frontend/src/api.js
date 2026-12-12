@@ -32,6 +32,18 @@ const send = (method, path, body) =>
   });
 
 export const api = {
+  layout: (signal) => request("/api/parking/layout", { signal, cache: "no-store" }),
+  saveLayout: (config, image) => {
+    const body = new FormData();
+    body.append("config", JSON.stringify(config));
+    if (image) body.append("image", image, "reference.jpg");
+    return request("/api/parking/layout", { method: "PUT", body, headers: { "X-Camera-Action": "layout" } });
+  },
+  layoutImage: async (version, signal) => {
+    const response = await fetch(`${BASE}/api/parking/layout/image.jpg?version=${encodeURIComponent(version)}`, { signal, cache: "no-store" });
+    if (!response.ok) throw new Error("Reference image unavailable. Reload the layout.");
+    return response.blob();
+  },
   status: () => get("/api/parking/status"),
   sessions: (limit = 50) => get(`/api/sessions?limit=${limit}`),
   cars: (q = "") => get(`/api/cars${q ? `?q=${encodeURIComponent(q)}` : ""}`),

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, fmtDuration, fmtMoney, fmtTime, sessionType } from "../api.js";
 import ParkingScene3D from "../components/ParkingScene3D.jsx";
 import CameraPanel from "../components/CameraPanel.jsx";
+import ConfiguredParkingModel from "../components/ConfiguredParkingModel.jsx";
 
 const REFRESH_MS = 15000;
 const EMPTY_SLOTS = [1, 2, 3, 4].map((n) => ({ slot: n, occupied: null }));
@@ -111,7 +112,7 @@ export default function Status() {
       {notice && <div className="notice">{notice}</div>}
 
       <div className="dashboard-workspace">
-        <CameraPanel onAnalysisComplete={load} />
+        <CameraPanel key={status?.layout?.device_id || import.meta.env.VITE_CAMERA_ID || "garage-1"} deviceId={status?.layout?.device_id} onAnalysisComplete={load} />
 
         <section className="layout-panel" aria-labelledby="layout-heading">
           <div className="section-heading">
@@ -120,14 +121,15 @@ export default function Status() {
               <h2 id="layout-heading">Parking layout</h2>
               <p>Interactive 3D view synced with the latest AI occupancy scan.</p>
             </div>
-            <span className="layout-count">4 parking spaces</span>
+            <span className="layout-count">{slots.length} parking spaces</span>
           </div>
 
-          <ParkingScene3D
+          {status?.layout?.configured ? <ConfiguredParkingModel slots={slots} layout={status.layout} onRelease={release} busySlot={busySlot} /> : <ParkingScene3D
             slots={slots}
             onRelease={status ? release : undefined}
             busySlot={busySlot}
-          />
+          />}
+          <Link className="configure-area-link" to="/configuration">Configure parking area ↗</Link>
 
           <div className="layout-legend">
             <span><i className="legend-available" />Available</span>

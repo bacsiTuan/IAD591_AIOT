@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, fmtTime } from "../api.js";
 
-const DEVICE = import.meta.env.VITE_CAMERA_ID || "garage-1";
+const DEFAULT_DEVICE = import.meta.env.VITE_CAMERA_ID || "garage-1";
 const ERRORS = {
   device_capture_failed: "The camera could not take a photo. Please try again.",
   image_timeout: "The camera did not send its photo in time.",
@@ -17,7 +17,8 @@ function CameraIcon({ className = "", size = 24 }) {
   </svg>;
 }
 
-export default function CameraPanel({ onAnalysisComplete }) {
+export default function CameraPanel({ onAnalysisComplete, deviceId = DEFAULT_DEVICE }) {
+  const DEVICE = deviceId;
   const [camera, setCamera] = useState(null);
   const [photo, setPhoto] = useState(null);
   const [dimensions, setDimensions] = useState("");

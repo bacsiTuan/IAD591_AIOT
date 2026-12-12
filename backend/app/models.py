@@ -11,6 +11,21 @@ STATUS_ACTIVE = "active"
 STATUS_COMPLETED = "completed"
 
 
+class ParkingLayout(Base):
+    """One active parking area, calibrated to a fixed camera view."""
+
+    __tablename__ = "parking_layouts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    version: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(100))
+    device_id: Mapped[str] = mapped_column(String(64))
+    slots: Mapped[list] = mapped_column(JSON)
+    image_width: Mapped[int] = mapped_column(Integer)
+    image_height: Mapped[int] = mapped_column(Integer)
+    image: Mapped[bytes] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class CameraImage(Base):
     """Latest JPEG per camera; independent of parking analysis and sessions."""
 
