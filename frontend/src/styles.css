@@ -50,6 +50,8 @@
 .configured-slot-detail { max-width: 450px; }
 .configured-slot-detail h3 { margin: 12px 0; }
 .configured-slot-detail .slot { min-height: 230px; border-radius: 12px; padding: 18px; }
+.configured-slot-detail .slot dl { display: grid; }
+.configured-slot-detail .slot .release-btn, .configured-slot-detail .slot .blocker-text, .configured-slot-detail .slot .blocker-note { display: block; }
 @media (max-width: 900px) { .config-workspace { grid-template-columns: 1fr; } .config-toolbar label { flex: 1; min-width: 140px; } .config-canvas-panel, .config-sidebar { padding: 16px; } .config-toolbar { padding: 16px; } }
 
 :root {
