@@ -4,7 +4,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.config import SLOT_COUNT
 from app.database import get_db
@@ -59,7 +59,7 @@ def health():
 
 @router.get("/parking/status", response_model=StatusResponse)
 def parking_status(db: Session = Depends(get_db)):
-    layout = metadata(db.get(ParkingLayout, 1))
+    layout = metadata(db.scalars(select(ParkingLayout).options(defer(ParkingLayout.image))).first())
     now = datetime.now().replace(microsecond=0)
     latest = db.scalars(select(Snapshot).order_by(Snapshot.id.desc()).limit(1)).first()
     active = db.scalars(

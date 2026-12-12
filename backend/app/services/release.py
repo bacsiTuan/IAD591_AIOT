@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.config import SLOT_COUNT
 from app.models import STATUS_ACTIVE, ParkingSession, SlotRelease, Snapshot
@@ -106,7 +106,7 @@ def release_slot(
 
     by_slot = {s["slot"]: dict(s) for s in latest_slots}
     by_slot[slot] = _empty(slot)
-    layout = metadata(db.get(ParkingLayout, 1))
+    layout = metadata(db.scalars(select(ParkingLayout).options(defer(ParkingLayout.image))).first())
     db.add(
         Snapshot(
             captured_at=now,
