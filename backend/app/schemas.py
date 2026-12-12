@@ -79,6 +79,7 @@ class SessionOut(BaseModel):
     is_parked: bool
     subscribed: bool = False
     released_manually: bool = False
+    missing_scans: int = 0
     # For active sessions these are live values computed up to "now".
     duration_minutes: int
     amount: float

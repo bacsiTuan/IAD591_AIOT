@@ -30,6 +30,7 @@ _ADDED_COLUMNS = [
     ("parking_layouts", "settings", "JSON NULL"),
     ("parking_sessions", "subscribed", "BOOLEAN NOT NULL DEFAULT 0"),
     ("parking_sessions", "released_manually", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("parking_sessions", "missing_scans", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

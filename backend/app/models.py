@@ -10,6 +10,24 @@ from app.database import Base
 STATUS_ACTIVE = "active"
 STATUS_COMPLETED = "completed"
 
+class ExperimentRun(Base):
+    __tablename__ = "experiment_runs"
+    id: Mapped[str] = mapped_column(String(32),primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    active: Mapped[bool] = mapped_column(Boolean,default=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime,nullable=True)
+    config: Mapped[dict] = mapped_column(JSON)
+
+class ExperimentScan(Base):
+    __tablename__ = "experiment_scans"
+    id: Mapped[str] = mapped_column(String(32),primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("experiment_runs.id"),index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(20))
+    image: Mapped[bytes] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(),"mysql"))
+    details: Mapped[dict] = mapped_column(JSON)
+
 
 class CameraControl(Base):
     """Persistent demo controls; telemetry is stale when the camera is offline."""
@@ -100,6 +118,7 @@ class ParkingSession(Base):
     slot: Mapped[int] = mapped_column(Integer)
     entered_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime)
+    missing_scans: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     exited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=STATUS_ACTIVE, index=True)
     is_parked: Mapped[bool] = mapped_column(Boolean, default=False)

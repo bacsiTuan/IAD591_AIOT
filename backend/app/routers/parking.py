@@ -13,6 +13,7 @@ from app.services.tracker import ScanResult, process_scan
 from app.services.vision import VisionError, analyze_image
 from app.services.layouts import get_layout
 from app.services.curbside import save_observation
+from app.services.experiments import start_scan,update_scan
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/parking", tags=["parking"])
@@ -52,13 +53,17 @@ async def _analyze_and_commit(data: bytes, content_type: str | None) -> CheckRes
         raise HTTPException(413, "Image too large (max 10 MB)")
 
     layout = await run_in_threadpool(get_layout)
+    audit_id = await run_in_threadpool(start_scan,data,layout)
     try:
         slots, raw = await analyze_image(data, content_type)
     except VisionError as exc:
+        await run_in_threadpool(update_scan,audit_id,'failed',error='vision_failed',failure_metadata=exc.metadata)
         raise HTTPException(502, str(exc)) from exc
+    await run_in_threadpool(update_scan,audit_id,'analyzed',raw_model_output=raw,normalized_slots=slots)
 
     async with _scan_lock:
         if (await run_in_threadpool(get_layout))["version"] != layout["version"]:
+            await run_in_threadpool(update_scan,audit_id,'failed',error='layout_changed')
             raise HTTPException(409, "Parking layout changed during analysis. Analyze a new photo with the updated layout.")
         if layout.get("mode") == "curbside":
             if "curbside" not in raw:
@@ -68,9 +73,13 @@ async def _analyze_and_commit(data: bytes, content_type: str | None) -> CheckRes
                                  captured_at=observation["captured_at"],slots=[],
                                  events={k:[] for k in ("entered","still_parked","left","blocked","cleared","unreadable")})
         result = await run_in_threadpool(_process, slots, raw)
+    event_data={name:getattr(result,name) for name in ('entered','still_parked','left','blocked','cleared','unreadable')}
+    await run_in_threadpool(update_scan,audit_id,'committed',snapshot_id=result.snapshot_id,
+                           tracker_captured_at=result.captured_at,events=event_data,notification_texts=result.notifications)
 
     # Sent after the DB commit; a Telegram failure never loses parking data.
-    await telegram.send_many(result.notifications)
+    deliveries=await telegram.send_many(result.notifications)
+    await run_in_threadpool(update_scan,audit_id,'complete',telegram_delivery_results=deliveries)
 
     return CheckResponse(
         snapshot_id=result.snapshot_id,

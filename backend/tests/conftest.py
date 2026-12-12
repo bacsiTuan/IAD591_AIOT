@@ -8,9 +8,16 @@ os.environ["TELEGRAM_BOT_TOKEN"] = ""
 os.environ["TELEGRAM_CHAT_ID"] = ""
 
 import pytest  # noqa: E402
+from app.config import get_settings  # noqa: E402
 
 from app import models  # noqa: E402,F401
 from app.database import Base, SessionLocal, engine  # noqa: E402
+
+@pytest.fixture(autouse=True)
+def legacy_tracker_default(monkeypatch):
+    # Existing regressions describe the original K=0 baseline. New grace tests
+    # exercise the production K=2 policy explicitly, including its exit estimator.
+    monkeypatch.setattr(get_settings(), "tracker_grace_misses", 0)
 
 
 @pytest.fixture()

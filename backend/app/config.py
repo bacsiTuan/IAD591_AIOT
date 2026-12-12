@@ -30,6 +30,9 @@ class Settings(BaseSettings):
 
     openai_api_key: str = ""
     openai_model: str = "gpt-4o"
+    # K is the number of consecutive missing plate readings tolerated; close on K+1.
+    # Zero preserves the original immediate-exit baseline used by regression tests.
+    tracker_grace_misses: int = Field(default=2, ge=0, le=10)
 
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""

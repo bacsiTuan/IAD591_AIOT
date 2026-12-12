@@ -27,6 +27,8 @@ async def send_message(text: str) -> bool:
         return False
 
 
-async def send_many(messages: list[str]) -> None:
+async def send_many(messages: list[str]) -> list[bool]:
+    results=[]
     for text in messages:
-        await send_message(text)
+        results.append(await send_message(text))
+    return results

@@ -97,7 +97,7 @@ def test_configured_postman_analysis_dynamic_status_release_and_active_removal(d
     async def create(**kwargs):
         calls.append(kwargs)
         raw={"cars":[{"slot":1,"x_center":.4,"y_center":.92,"plate":"30A-66666","confidence":.95}],"obstacles":[],"notes":"","layout":"vertical"}
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(raw),refusal=None))])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(raw),refusal=None),finish_reason="stop")],usage=None,model="fixture",id="fixture",model_dump=lambda **kw:{"output":raw})
     monkeypatch.setattr(vision,"_get_client",lambda:SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
     async def notify(messages): pass
     monkeypatch.setattr(parking.telegram,"send_many",notify)

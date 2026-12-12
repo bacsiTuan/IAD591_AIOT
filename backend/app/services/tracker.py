@@ -2,8 +2,9 @@
 
 - plate seen, no open session      -> car entered: open a session
 - plate seen, open session          -> still there: update last_seen / slot / is_parked
-- open session, plate not seen      -> car left: close session at `now` (system time),
-                                       compute duration and bill
+- plate absent <= K scans           -> retain provisional identity; do not advance last_seen
+- plate absent K+1 scans            -> close at last_seen and compute duration and bill
+- K=0                              -> legacy immediate exit at scan time (baseline)
 - plate with a monthly subscription valid on the scan's date -> never billed
 - non-car object appears in a slot  -> "slot blocked" alert; when it is gone -> "slot clear"
 - car in a slot but plate unreadable -> "plate unreadable" alert (once, until the slot changes)
@@ -14,6 +15,7 @@ from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from app.config import get_settings
 
 from app.models import (
     STATUS_ACTIVE,
@@ -142,10 +144,11 @@ def _cleared_message(slot: int, blocker: str, now: datetime) -> str:
     return f"✅ Slot {slot} is clear again (was: {blocker})\nTime: {now.strftime(TIME_FMT)}"
 
 
-def _unreadable_message(slot: int, now: datetime, note: str | None) -> str:
+def _unreadable_message(slot: int, now: datetime, note: str | None, retained: str | None = None) -> str:
     text = (
         f"⚠️ Unreadable plate in slot {slot}\n"
-        "A car is parked but its license plate could not be read, so it is not being tracked.\n"
+        + (f"Previous identity {retained} is retained provisionally during the grace period.\n" if retained else
+           "A car is parked but its license plate could not be read, so no new identity is assigned.\n") +
         f"Time: {now.strftime(TIME_FMT)}"
     )
     if note:
@@ -158,11 +161,15 @@ def _is_unreadable(slot: dict) -> bool:
 
 
 def process_scan(
-    db: Session, slots: list[dict], raw: dict | None, now: datetime | None = None
+    db: Session, slots: list[dict], raw: dict | None, now: datetime | None = None,
+    *, grace_misses: int | None = None,
 ) -> ScanResult:
     """Persists the snapshot and updates sessions. Commits on success.
     Telegram messages are returned (not sent) so the caller sends them after commit."""
     now = (now or datetime.now()).replace(microsecond=0)
+    k = get_settings().tracker_grace_misses if grace_misses is None else grace_misses
+    if not isinstance(k, int) or isinstance(k, bool) or not 0 <= k <= 10:
+        raise ValueError("grace_misses must be an integer between 0 and 10")
     # Hide what an operator released by hand; raw_model_output keeps what the camera saw.
     slots = apply_releases(db, slots, now)
 
@@ -210,6 +217,7 @@ def process_scan(
         else:
             session.slot = slot
             session.last_seen_at = now
+            session.missing_scans = 0
             session.last_snapshot_id = snapshot.id
             session.subscribed = sub is not None
             minutes = minutes_between(session.entered_at, now)
@@ -229,8 +237,16 @@ def process_scan(
     for plate, session in active.items():
         if plate in current:
             continue
-        # Exit time = current system time of the scan that no longer sees the car.
-        result.left.append(close_session(session, now, subscribed=plate in subs))
+        session.missing_scans = (session.missing_scans or 0) + 1
+        replacement = session.slot in current.values()
+        if session.missing_scans <= k and not replacement:
+            continue
+        # A readable different plate in the same bay is replacement evidence.
+        # Do not merge identities or keep two active sessions for the same bay.
+        # last_seen is an estimate from visual evidence, not the confirmation time.
+        # Retain the old K=0 behavior as an explicitly labelled immediate-exit baseline.
+        exit_time = session.last_seen_at if k else now
+        result.left.append(close_session(session, exit_time, subscribed=session.subscribed))
         result.notifications.append(_leave_message(session))
 
     # Alert only when a slot changes state, so a chair left for an hour is reported once.
@@ -248,7 +264,8 @@ def process_scan(
     for s in slots:
         if _is_unreadable(s) and s["slot"] not in prev_unreadable:
             result.unreadable.append({"slot": s["slot"]})
-            result.notifications.append(_unreadable_message(s["slot"], now, note))
+            retained = next((v.plate for v in active.values() if v.slot == s["slot"] and v.status == STATUS_ACTIVE), None)
+            result.notifications.append(_unreadable_message(s["slot"], now, note, retained))
 
     db.commit()
     return result

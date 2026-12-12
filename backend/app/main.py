@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import models  # noqa: F401  (registers tables on Base.metadata)
 from app.config import get_settings
 from app.database import ensure_schema
-from app.routers import alerts, cameras, curbside, dashboard, history, layouts, parking, subscriptions
+from app.routers import alerts, cameras, curbside, dashboard, experiments, history, layouts, parking, subscriptions
 from app.services.cameras import camera_hub
 from app.services.device_control import device_runtime
 
@@ -38,6 +38,7 @@ app.add_middleware(
 app.include_router(parking.router)
 app.include_router(dashboard.router)
 app.include_router(history.router)
+app.include_router(experiments.router)
 app.include_router(alerts.router)
 app.include_router(subscriptions.router)
 app.include_router(cameras.router)

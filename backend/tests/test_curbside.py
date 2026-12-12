@@ -143,7 +143,7 @@ def test_real_pipeline_persists_exact_image_and_results_without_billing_or_teleg
     calls=[];output=raw()
     async def create(**kwargs):
         calls.append(kwargs)
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(output),refusal=None))])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(output),refusal=None),finish_reason="stop")],usage=None,model="fixture",id="fixture",model_dump=lambda **kw:{"output":output})
     monkeypatch.setattr(vision,"_get_client",lambda:SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
     async def forbidden(*args):raise AssertionError("Gap surveys must not change billing or notify Telegram")
     monkeypatch.setattr(parking.telegram,"send_many",forbidden)

@@ -26,7 +26,8 @@ function VisitDetails({visit}) {
       <div><dt>Duration</dt><dd>{timingIssue?"Not available":historyDuration(visit.duration_minutes)}<small>{timingIssue?"Recorded exit is earlier than first detection":active?"Elapsed at the latest refresh":"Recorded visit duration"}</small></dd></div>
       <div><dt>Pass / stay type</dt><dd>{historyVisitType(visit)}<small>{visit.subscribed?"Monthly pass applies to this visit":visit.is_parked?"Visitor tariff applies":"Short stay; no fee under the demo tariff"}</small></dd></div>
       <div><dt>{active?"Current fee estimate":"Calculated final fee"}</dt><dd>{historyMoney(visit.amount)}<small>{active?"May change before the visit closes":"Payment collection is not recorded"}</small></dd></div>
-      <div><dt>How the visit closed</dt><dd>{active?"Still active":visit.released_manually?"Closed by an operator":"Not seen in the next analysis"}</dd></div>
+      <div><dt>How the visit closed</dt><dd>{active?"Still active":visit.released_manually?"Closed by an operator":"Automatic tracking policy"}</dd></div>
+      {active && visit.missing_scans>0 && <div><dt>Awaiting confirmation</dt><dd>{visit.missing_scans} consecutive missing read{visit.missing_scans===1?"":"s"}<small>The previous identity is provisional; last detection time has not advanced.</small></dd></div>}
       <div><dt>First analysis ID</dt><dd>{visit.first_snapshot_id!=null?`#${visit.first_snapshot_id}`:"Not available"}</dd></div>
       <div><dt>Last analysis ID</dt><dd>{visit.last_snapshot_id!=null?`#${visit.last_snapshot_id}`:"Not available"}</dd></div>
       {visit.released_manually && <div className="history-release-reason"><dt>Operator's reason</dt><dd>{visit.release_reason || "No reason provided"}</dd></div>}

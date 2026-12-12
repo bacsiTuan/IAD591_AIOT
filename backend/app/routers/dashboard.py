@@ -39,6 +39,7 @@ def _session_out(s: ParkingSession, now: datetime) -> SessionOut:
         is_parked=parked,
         subscribed=s.subscribed,
         released_manually=bool(s.released_manually),
+        missing_scans=s.missing_scans or 0,
         duration_minutes=minutes,
         amount=amount,
     )

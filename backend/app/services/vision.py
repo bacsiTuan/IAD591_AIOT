@@ -5,6 +5,8 @@ import json
 import logging
 import re
 import io
+import hashlib
+import time
 from copy import deepcopy
 from PIL import Image, ImageDraw, ImageOps
 from starlette.concurrency import run_in_threadpool
@@ -20,7 +22,9 @@ log = logging.getLogger(__name__)
 
 
 class VisionError(Exception):
-    pass
+    def __init__(self,message,metadata=None):
+        super().__init__(message)
+        self.metadata=metadata
 
 
 _client: AsyncOpenAI | None = None
@@ -228,10 +232,13 @@ layout describes the configured arrangement; notes gives uncertainty, or an empt
     return system, text, schema, output.getvalue(), original.getvalue()
 
 
-async def analyze_image(image_bytes: bytes, content_type: str | None) -> tuple[list[dict], dict]:
+async def analyze_image(image_bytes: bytes, content_type: str | None, *, model=None, layout=None,
+                        client=None, api_mode="chat", reasoning_effort=None, max_output_tokens=None) -> tuple[list[dict], dict]:
     """Returns (normalized_slots, raw_model_output)."""
-    client = _get_client()
-    layout = await run_in_threadpool(get_layout)
+    client = client or _get_client()
+    layout = layout if layout is not None else await run_in_threadpool(get_layout)
+    selected_model = model or get_settings().openai_model
+    source_hash = hashlib.sha256(image_bytes).hexdigest()
     system, text, schema = SYSTEM_PROMPT, USER_PROMPT, RESPONSE_SCHEMA
     annotated = None
     if layout["configured"]:
@@ -271,29 +278,49 @@ Do not assume real-world dimensions, parking legality, or that a visually empty 
         content.append({"type": "image_url", "image_url": {
             "url": "data:image/jpeg;base64," + base64.b64encode(annotated).decode(), "detail": "high"}})
 
+    started = time.perf_counter()
     try:
-        resp = await client.chat.completions.create(
-            model=get_settings().openai_model,
-            messages=[
-                {"role": "system", "content": system},
-                {
-                    "role": "user",
-                    "content": content,
-                },
-            ],
-            response_format={"type": "json_schema", "json_schema": schema},
-        )
+        if api_mode == "responses":
+            converted = [{"type":"input_text","text":text}]
+            for part in content[1:]:
+                converted.append({"type":"input_image","image_url":part["image_url"]["url"],"detail":"high"})
+            params = {"model":selected_model,"input":[{"role":"system","content":system},{"role":"user","content":converted}],
+                      "text":{"format":{"type":"json_schema",**schema}},"store":False}
+            if reasoning_effort:params["reasoning"]={"effort":reasoning_effort}
+            if max_output_tokens:params["max_output_tokens"]=max_output_tokens
+            resp = await client.responses.create(**params)
+            response_ok = resp.status == "completed"
+            output_text = resp.output_text
+            usage = resp.usage.model_dump(mode="json") if resp.usage else None
+        elif api_mode == "chat":
+            params = dict(model=selected_model,messages=[{"role":"system","content":system},{"role":"user","content":content}],
+                          response_format={"type":"json_schema","json_schema":schema})
+            if reasoning_effort:params["reasoning_effort"]=reasoning_effort
+            if max_output_tokens:params["max_completion_tokens"]=max_output_tokens
+            resp = await client.chat.completions.create(**params)
+            message = resp.choices[0].message
+            response_ok = not getattr(message,"refusal",None) and resp.choices[0].finish_reason == "stop"
+            output_text = message.content
+            usage = resp.usage.model_dump(mode="json") if resp.usage else None
+        else:
+            raise ValueError("Unknown API mode")
     except Exception as exc:  # network / auth / rate limit
         log.exception("OpenAI request failed")
-        raise VisionError(f"OpenAI request failed: {exc}") from exc
+        raise VisionError("OpenAI request failed",{"error_type":type(exc).__name__,"http_status":getattr(exc,"status_code",None)}) from exc
 
-    message = resp.choices[0].message
-    if getattr(message, "refusal", None):
-        raise VisionError(f"OpenAI refused: {message.refusal}")
     try:
-        raw = json.loads(message.content or "")
+        raw = json.loads(output_text or "")
     except json.JSONDecodeError as exc:
-        raise VisionError("OpenAI returned invalid JSON") from exc
+        raise VisionError("OpenAI returned invalid JSON",{"usage":usage,"provider_response":resp.model_dump(mode="json"),"api_latency_seconds":time.perf_counter()-started}) from exc
+    inference = {"requested_model":selected_model,"resolved_model":resp.model,"response_id":resp.id,
+                 "api_mode":api_mode,"usage":usage,"api_latency_seconds":time.perf_counter()-started,
+                 "reasoning_effort":reasoning_effort,"max_output_tokens":max_output_tokens,
+                 "original_jpeg_sha256":source_hash,"model_image_sha256":hashlib.sha256(image_bytes).hexdigest(),
+                 "annotated_image_sha256":hashlib.sha256(annotated).hexdigest() if annotated else None,
+                 "prompt_sha256":hashlib.sha256(json.dumps([system,text,schema],sort_keys=True,ensure_ascii=False).encode()).hexdigest(),
+                 "provider_response":resp.model_dump(mode="json")}
+    if not response_ok:raise VisionError("OpenAI response incomplete or refused",inference)
+    if not isinstance(raw,dict):raise VisionError("OpenAI response is not a JSON object",inference)
 
     if layout["configured"]:
         raw["layout_version"] = layout["version"]
@@ -304,5 +331,8 @@ Do not assume real-world dimensions, parking legality, or that a visually empty 
             raw["curbside"] = evaluate_curbside(payload,layout)
         except (ValueError,TypeError,KeyError) as exc:
             raise VisionError("AI returned invalid curbside footprints; previous results were kept") from exc
+        raw["_inference"] = inference
         return [], raw
-    return normalize_slots(raw, layout["slots"] if layout["configured"] else None), raw
+    slots = normalize_slots(raw, layout["slots"] if layout["configured"] else None)
+    raw["_inference"] = inference
+    return slots, raw
