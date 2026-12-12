@@ -136,6 +136,26 @@ Các API nghiệp vụ cũ chưa có hệ thống đăng nhập hoàn chỉnh: d
 
 ## Bằng chứng kiểm tra phần mềm
 
+### Ảnh xuất hiện mảng xanh/đen ở cuối khung hình
+
+Đã quan sát lỗi ngay trong JPEG gốc lưu trên backend, không chỉ ảnh render của web.
+File có đủ kích thước metadata và marker JPEG đầu/cuối; marker hợp lệ không đảm bảo
+mọi pixel bên trong đều đúng. Sau cắm lại nguồn, hai ảnh baseline đã bình thường:
+lỗi gián đoạn, chưa cô lập được nguồn/cáp/sensor hay timing là nguyên nhân duy nhất.
+
+Profile camera hiện tại giữ 800x600, giảm XCLK từ 20 MHz xuống 10 MHz, JPEG quality
+14 và một framebuffer `CAMERA_GRAB_WHEN_EMPTY`. Firmware in sensor PID/PSRAM lúc
+khởi động, kiểm tra marker đầu/cuối JPEG và in CRC32 trước khi gửi để đối chiếu
+với ảnh tải xuống khi cần. CRC và marker không thay thế kiểm tra chất lượng ảnh.
+
+Ba ảnh nhận thành công sau thay đổi không có mảng xanh/đen; có một lượt ngắt WS
+trong quá trình thử rồi tự reconnect. Đây là kiểm tra bench ngắn, chưa chứng minh
+hết lỗi dài hạn. Giữ nguồn USB ổn định; nếu lỗi trở lại, tắt nguồn trước khi kiểm tra
+cáp FFC/đầu nối và thử lại nguồn/cáp. Ảnh mờ hoặc rung cần xử lý vị trí camera/lấy nét,
+không coi việc sửa màu là đã đạt chất lượng đọc biển số.
+
+Tham khảo: [Espressif camera driver, framebuffer và PSRAM](https://github.com/espressif/esp32-camera#important-to-remember).
+
 Bản tích hợp được kiểm tra bằng 116 test backend, 15 test frontend unit và 23 test
 trình duyệt Edge với API/AI/Telegram giả lập. Firmware PlatformIO đã biên dịch thành công
 với Arduino ESP32 2.0.17 (platform espressif32 6.12.0) và các dependency đã ghim phiên bản.

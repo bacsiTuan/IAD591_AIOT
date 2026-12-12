@@ -207,19 +207,33 @@ bool initCamera() {
   config.pin_vsync = CAM_VSYNC; config.pin_href = CAM_HREF;
   config.pin_sccb_sda = CAM_SDA; config.pin_sccb_scl = CAM_SCL;
   config.pin_pwdn = CAM_PWDN; config.pin_reset = CAM_RESET;
-  config.xclk_freq_hz = 20000000;
+  // Conservative single-shot timing for this S3 carrier; preserve the 4:3 layout image size.
+  config.xclk_freq_hz = 10000000;
   config.pixel_format = PIXFORMAT_JPEG;
   config.frame_size = FRAMESIZE_SVGA;
-  config.jpeg_quality = 12;
+  config.jpeg_quality = 14;
   config.fb_count = 1;
   config.fb_location = CAMERA_FB_IN_PSRAM;
-  config.grab_mode = CAMERA_GRAB_LATEST;
+  config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
     Serial.printf("Camera init failed: 0x%x; verify CAM carrier pin map and power.\n", err);
     return false;
   }
+  sensor_t *sensor = esp_camera_sensor_get();
+  Serial.printf("Camera PID=0x%04x; XCLK=10MHz; JPEG=800x600 Q14; single WHEN_EMPTY buffer; PSRAM=%u bytes\n",
+                sensor ? sensor->id.PID : 0, static_cast<unsigned>(ESP.getPsramSize()));
+  delay(250); // Allow the sensor's initial exposure/white-balance configuration to settle.
   return true;
+}
+
+uint32_t jpegCrc32(const uint8_t *data, size_t length) {
+  uint32_t crc = 0xffffffffU;
+  for (size_t i = 0; i < length; ++i) {
+    crc ^= data[i];
+    for (uint8_t bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xedb88320U & (0U - (crc & 1U)));
+  }
+  return ~crc;
 }
 
 void captureAndSend() {
@@ -233,15 +247,19 @@ void captureAndSend() {
   camera_fb_t *frame = esp_camera_fb_get();
   if (frame) esp_camera_fb_return(frame);
   frame = esp_camera_fb_get();
-  if (!frame || frame->format != PIXFORMAT_JPEG || frame->len > maxImageBytes) {
+  if (!frame || frame->format != PIXFORMAT_JPEG || frame->len > maxImageBytes || frame->len < 4
+      || frame->buf[0] != 0xff || frame->buf[1] != 0xd8
+      || frame->buf[frame->len-2] != 0xff || frame->buf[frame->len-1] != 0xd9) {
     if (frame) esp_camera_fb_return(frame);
     sendDeviceMessage("capture_error", activeRequest);
-    Serial.println("Capture failed or JPEG exceeds server size limit.");
+    Serial.println("Capture failed: invalid JPEG markers or image exceeds server size limit.");
     // Keep activeRequest until capture_result arrives, preventing overlapping commands.
     return;
   }
-  Serial.printf("Uploading JPEG: %u bytes\n", static_cast<unsigned>(frame->len));
+  uint32_t crc = jpegCrc32(frame->buf, frame->len);
+  Serial.printf("Uploading JPEG: %u bytes, CRC32=%08lx\n", static_cast<unsigned>(frame->len), static_cast<unsigned long>(crc));
   bool sent = webSocket.sendBIN(frame->buf, frame->len);
+  if (jpegCrc32(frame->buf, frame->len) != crc) Serial.println("WARNING: camera buffer changed during upload.");
   esp_camera_fb_return(frame);
   if (!sent) {
     Serial.println("Upload failed; reconnecting. No automatic replay of old frames.");
