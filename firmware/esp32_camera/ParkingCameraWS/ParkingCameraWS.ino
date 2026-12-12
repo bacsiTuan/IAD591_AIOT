@@ -221,6 +221,22 @@ bool initCamera() {
     return false;
   }
   sensor_t *sensor = esp_camera_sensor_get();
+  // OV3660 in the current overhead mount: normal text with H=0, V=1.
+  // Apply at the sensor so stored JPEGs, AI input and the dashboard share one orientation.
+  if (!sensor || !sensor->set_hmirror || !sensor->set_vflip) {
+    Serial.println("Camera orientation control unavailable.");
+    esp_camera_deinit();
+    return false;
+  }
+  const int originalMirror = sensor->status.hmirror;
+  const int originalFlip = sensor->status.vflip;
+  if (sensor->set_hmirror(sensor, 0) != 0 || sensor->set_vflip(sensor, 1) != 0) {
+    Serial.println("Camera orientation could not be applied.");
+    esp_camera_deinit();
+    return false;
+  }
+  Serial.printf("Camera orientation: driver H=%d V=%d -> H=%u V=%u\n",
+                originalMirror, originalFlip, sensor->status.hmirror, sensor->status.vflip);
   Serial.printf("Camera PID=0x%04x; XCLK=10MHz; JPEG=800x600 Q14; single WHEN_EMPTY buffer; PSRAM=%u bytes\n",
                 sensor ? sensor->id.PID : 0, static_cast<unsigned>(ESP.getPsramSize()));
   delay(250); // Allow the sensor's initial exposure/white-balance configuration to settle.

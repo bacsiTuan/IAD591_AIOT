@@ -156,6 +156,19 @@ không coi việc sửa màu là đã đạt chất lượng đọc biển số.
 
 Tham khảo: [Espressif camera driver, framebuffer và PSRAM](https://github.com/espressif/esp32-camera#important-to-remember).
 
+### Ảnh ngược hoặc biển số bị lật gương
+
+Firmware đặt OV3660 theo vị trí gắn hiện tại: `hmirror=0`, `vflip=1`.
+Thực hiện ở sensor trước khi chụp JPEG,
+vì vậy ảnh lưu, ảnh web và dữ liệu gửi AI cùng chiều; không dùng CSS để chỉ lật giao diện.
+Log khởi động có `Camera orientation: driver H=... V=... -> H=0 V=1`.
+Sau khi nạp, chụp ảnh mới để thay ảnh cũ đã lưu. Đặt một tờ chữ bất đối xứng/biển số
+trước camera và kiểm tra đọc từ trái sang phải.
+
+Nếu đã vẽ ô đỗ hoặc dải curb theo ảnh bị lật trước đây, lấy ảnh tham chiếu mới và
+vẽ/lưu lại vùng tương ứng trong Parking area trước khi chạy AI/tự động phân tích.
+Thay đổi hướng ảnh không tự thay tọa độ các vùng đã lưu. Chỉnh hướng không sửa mất nét.
+
 Bản tích hợp được kiểm tra bằng 116 test backend, 15 test frontend unit và 23 test
 trình duyệt Edge với API/AI/Telegram giả lập. Firmware PlatformIO đã biên dịch thành công
 với Arduino ESP32 2.0.17 (platform espressif32 6.12.0) và các dependency đã ghim phiên bản.
