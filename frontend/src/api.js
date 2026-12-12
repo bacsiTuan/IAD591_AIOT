@@ -60,6 +60,7 @@ export const api = {
   sessions: (limit = 50) => get(`/api/sessions?limit=${limit}`),
   cars: (q = "") => get(`/api/cars${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   carHistory: (plate) => get(`/api/cars/${encodeURIComponent(plate)}/history`),
+  parkingHistory: (filters, signal) => request(`/api/history?${new URLSearchParams(filters)}`, {signal, cache:"no-store"}),
   subscriptions: (q = "") => get(`/api/subscriptions${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   addSubscription: (data) => send("POST", "/api/subscriptions", data),
   deleteSubscription: (id) => send("DELETE", `/api/subscriptions/${id}`),
