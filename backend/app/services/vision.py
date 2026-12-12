@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from openai import AsyncOpenAI, Timeout
 
 from app.config import SLOT_COUNT, get_settings
-from app.prompts import RESPONSE_SCHEMA, SYSTEM_PROMPT, USER_PROMPT
+from app.prompts import PLATE_RULES, RESPONSE_SCHEMA, SYSTEM_PROMPT, USER_PROMPT
 from app.services.layouts import contains, get_layout
 from app.services.curbside import Detections, evaluate as evaluate_curbside
 
@@ -219,10 +219,11 @@ Report every car and blocking obstacle within the regions using the supplied sch
 x_center and y_center are the center of its ground footprint in the ORIGINAL FULL IMAGE,
 normalized from 0 to 1 (x left-to-right, y top-to-bottom), NOT coordinates within a region.
 slot is the configured numeric ID containing that point. Choose the region holding most of the vehicle.
-Read only actual front/rear license plates; never racing numbers, adverts or brand names. Do not guess;
-use plate=null and confidence=0 if unreadable. Motorcycles and non-car objects blocking a car are obstacles.
+Motorcycles and non-car objects blocking a car are obstacles; plate cards are never obstacles.
 Ignore road markings, walls, decorations, shadows and reflections. Never duplicate plates or cars.
-layout describes the configured arrangement; notes gives uncertainty, or an empty string."""
+layout describes the configured arrangement; notes gives uncertainty, or an empty string.
+
+""" + PLATE_RULES
     text = "Configured parking regions (names are labels, not license plates): " + json.dumps(layout["slots"], ensure_ascii=False)
     return system, text, schema, output.getvalue(), original.getvalue()
 
