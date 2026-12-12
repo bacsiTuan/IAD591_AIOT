@@ -1,0 +1,28 @@
+.parking3d-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin: 18px 0 12px; }
+.parking3d-toolbar > div:first-child { display: grid; gap: 5px; }
+.parking3d-mode { color: #157e70; font-size: 10px; font-weight: 800; letter-spacing: 1.8px; }
+.parking3d-count { color: var(--muted); font-size: 12px; }
+.parking3d-view-buttons { display: flex; flex-wrap: wrap; gap: 5px; }
+.parking3d-view-buttons button { padding: 8px 11px; min-height: 34px; color: #4a6277; font-size: 11px; }
+.parking3d-view-buttons button[aria-pressed="true"] { background: #e0f4ed; border-color: #a0d6c6; color: #107460; }
+.parking3d-view-buttons button:disabled { opacity: .5; cursor: wait; }
+.parking3d-viewport { height: clamp(350px, 41vw, 580px); width: 100%; position: relative; overflow: hidden; border: 1px solid #d5e1ec; border-radius: 14px; background: #e5edf4; }
+.parking3d-viewport canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.parking3d-viewport canvas:active { cursor: grabbing; }
+.parking3d-viewport-label, .parking3d-gesture { position: absolute; pointer-events: none; color: #496378; background: #f8fbfdd9; border: 1px solid #d6e0e9; border-radius: 7px; padding: 7px 10px; font-size: 10px; z-index: 1; }
+.parking3d-viewport-label { top: 12px; left: 12px; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.parking3d-gesture { bottom: 12px; left: 12px; }
+.parking3d-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #547086; font-size: 13px; }
+.parking3d-space-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px,1fr)); gap: 8px; margin: 16px 0 22px; }
+.parking3d-space-option { display: grid; grid-template-columns: 8px auto; gap: 4px 8px; padding: 11px 12px; text-align: left; color: #345169; min-width: 0; }
+.parking3d-space-option strong { font-size: 12px; overflow-wrap: anywhere; }
+.parking3d-space-option > span:last-child { grid-column: 2; font-size: 11px; color: #708699; overflow-wrap: anywhere; }
+.parking3d-space-option[aria-pressed="true"] { border-color: #3ea68e; background: #f0faf6; }
+.parking3d-status-dot { width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: #20ad8b; }
+.state-parked .parking3d-status-dot { background: #16a34a; }
+.state-stop .parking3d-status-dot { background: #dca13b; }
+.state-monthly .parking3d-status-dot { background: #9978df; }
+.state-blocked .parking3d-status-dot { background: #e76665; }
+.state-unknown .parking3d-status-dot { background: #8498ab; }
+.parking3d-fallback { padding: 12px; color: #816627; background: #fff8e8; border-radius: 8px; font-size: 12px; line-height: 1.5; }
+@media (max-width: 600px) { .parking3d-viewport { height: 370px; } .parking3d-space-list { grid-template-columns: repeat(2,minmax(0,1fr)); } .parking3d-view-buttons button { font-size: 10px; padding: 8px; } }

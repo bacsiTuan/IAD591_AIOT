@@ -7,14 +7,15 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:unit": "node --test tests/cameraProxy.test.mjs tests/cameraProxy.integration.test.mjs",
+    "test:unit": "node --test tests/cameraProxy.test.mjs tests/cameraProxy.integration.test.mjs tests/parkingGeometry.test.mjs",
     "test:ui": "playwright test",
     "test": "npm run test:unit && npm run test:ui"
   },
   "dependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router-dom": "^7.0.0"
+    "react-router-dom": "^7.0.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

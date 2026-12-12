@@ -134,9 +134,23 @@ After saving, capture a fresh photo and press **Analyze AI**. Configured mode se
 the original photo and a copy annotated with region IDs to vision. Detected ground
 centers use full-image `(x, y)` coordinates and are assigned to the polygons, so vertical,
 horizontal and angled arrangements share the same processing path. The overview
-shows a selectable map using those regions; the original garage model remains the
+shows an interactive 3D floor plan using those regions; the original garage model remains the
 default until the first configuration is saved. AI detection and plate reading still
 depend on visibility; calibration is not a guarantee of recognition accuracy.
+
+The configured 3D viewer builds each bay's floor mesh from its four saved corners,
+preserves the reference image aspect ratio, and places procedural cars or barriers
+by stable space ID. Car axes follow the longer direction of their regions and the
+vehicle footprints fit inside each polygon. Saving a different layout rebuilds the
+floor plan; updated AI occupancy changes vehicles and status without resetting the
+current camera view. Click a bay or its space button for session details, drag to
+orbit, scroll/pinch to zoom, or use **Top view**, **3D view** and **Reset view**.
+Three.js is loaded only when the configured viewer opens. Graphics resources are
+disposed on update/unmount, with a selectable 2D map available if WebGL is unavailable.
+
+The 3D positions represent the drawn image regions. A single photo does not provide
+surveyed floor dimensions, remove perspective distortion, or determine actual vehicle
+heading; heights, scale and front/back direction in the viewer are illustrative.
 
 Keep camera position, orientation and framing fixed. A changed aspect ratio is rejected;
 camera movement at the same aspect ratio needs manual recalibration. Phone EXIF
