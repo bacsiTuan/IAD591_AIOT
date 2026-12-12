@@ -82,7 +82,9 @@ Vẫn dùng **một worker / một replica**. Backend có task scheduler trong l
 không cần thêm cron bên ngoài. Đảm bảo host không sleep khi muốn chụp liên tục.
 
 Frontend chạy `npm install` nếu chưa có dependencies, rồi `npm run dev`.
-Mở `http://127.0.0.1:5173`. Proxy Vite lấy token server-side từ `backend/.env.camera`
+Mở `http://127.0.0.1:5173`. Tab **Overview** hiển thị ảnh và mô hình bãi đỗ;
+tab **Devices** (`/devices`) chứa cảm biến, còi và lịch chụp tự động.
+Proxy Vite lấy token server-side từ `backend/.env.camera`
 như trước; backend đích vẫn là `https://iota-api-ctxt6.ondigitalocean.app/ai-iot`.
 Điều khiển qua các route được cho phép, yêu cầu same-origin và action header.
 

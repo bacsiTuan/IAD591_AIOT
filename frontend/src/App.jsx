@@ -3,6 +3,7 @@ import Status from "./pages/Status.jsx";
 import History from "./pages/History.jsx";
 import Subscriptions from "./pages/Subscriptions.jsx";
 import ParkingConfig from "./pages/ParkingConfig.jsx";
+import DeviceOperations from "./pages/DeviceOperations.jsx";
 
 export default function App() {
   return (
@@ -16,6 +17,7 @@ export default function App() {
           <NavLink to="/history">Car history</NavLink>
           <NavLink to="/subscriptions">Monthly passes</NavLink>
           <NavLink to="/configuration">Parking area</NavLink>
+          <NavLink to="/devices">Devices</NavLink>
         </nav>
       </header>
       <main>
@@ -25,6 +27,7 @@ export default function App() {
           <Route path="/history/:plate" element={<History />} />
           <Route path="/subscriptions" element={<Subscriptions />} />
           <Route path="/configuration" element={<ParkingConfig />} />
+          <Route path="/devices" element={<DeviceOperations />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

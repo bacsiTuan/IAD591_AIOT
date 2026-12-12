@@ -5,7 +5,6 @@ import ParkingScene3D from "../components/ParkingScene3D.jsx";
 import CameraPanel from "../components/CameraPanel.jsx";
 import ConfiguredParkingModel from "../components/ConfiguredParkingModel.jsx";
 import CurbsideResults from "../components/CurbsideResults.jsx";
-import DevicePanel from "../components/DevicePanel.jsx";
 
 const REFRESH_MS = 15000;
 const EMPTY_SLOTS = [1, 2, 3, 4].map((n) => ({ slot: n, occupied: null }));
@@ -113,8 +112,6 @@ export default function Status() {
 
       {error && <div className="error">{error}</div>}
       {notice && <div className="notice">{notice}</div>}
-
-      <DevicePanel key={status?.layout?.device_id || import.meta.env.VITE_CAMERA_ID || "garage-1"} deviceId={status?.layout?.device_id} />
 
       <div className="dashboard-workspace">
         <CameraPanel key={status?.layout?.device_id || import.meta.env.VITE_CAMERA_ID || "garage-1"} deviceId={status?.layout?.device_id} analysisMode={status?.mode} onAnalysisComplete={load} />

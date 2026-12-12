@@ -5,6 +5,7 @@ async function setup(page,{offline=false,old=false}={}){
   let control={version:"v1",connected:!offline,safety_supported:!old,settings:{auto_capture:false,interval_seconds:60,capture_mode:"analysis",mq2_threshold_mv:1500,mq135_threshold_mv:1500,hysteresis_mv:150,warmup_seconds:120,trigger_seconds:3,clear_seconds:10},telemetry:{config_version:"v1",mq2_mv:650,mq135_mv:800,sensor_alarm:false,test_alarm:false,warming_up:false,silenced:false},telemetry_at:new Date().toISOString(),notification_status:null,events:[]};
   await page.route("**/api/**",async route=>{
     const request=route.request(),path=new URL(request.url()).pathname;
+    if(path==="/api/parking/layout")return route.fulfill({json:{configured:true,device_id:"garage-1"}});
     if(path.endsWith("/control")){
       if(request.method()==="PUT") {calls.push({action:"save",headers:request.headers(),settings:request.postDataJSON()});control={...control,settings:request.postDataJSON(),version:"v2"};}
       return route.fulfill({json:control});
@@ -24,6 +25,9 @@ async function setup(page,{offline=false,old=false}={}){
 
 test("save a 60-second photo+AI schedule without calling capture directly",async({page})=>{
   const fake=await setup(page);await page.goto("/");
+  await expect(page.getByRole("heading",{name:"Smoke, gas & automatic capture"})).toHaveCount(0);
+  await page.getByRole("link",{name:"Devices",exact:true}).click();
+  await expect(page).toHaveURL(/\/devices$/);
   await expect(page.getByRole("heading",{name:"Smoke, gas & automatic capture"})).toBeVisible();
   await page.getByLabel("Automatic capture",{exact:true}).check();
   await page.getByRole("button",{name:"Save device settings"}).click();
@@ -35,7 +39,7 @@ test("save a 60-second photo+AI schedule without calling capture directly",async
 });
 
 test("alarm test uses an explicit command and waits for hardware acknowledgement",async({page})=>{
-  const fake=await setup(page);await page.goto("/");
+  const fake=await setup(page);await page.goto("/devices");
   await page.getByRole("button",{name:"Test alarm · 10 s"}).click();
   expect(fake.calls[0].action).toBe("test_alarm");expect(fake.calls[0].headers["x-camera-action"]).toBe("command");
   await expect(page.getByText(/Command sent. Wait for the device acknowledgement/)).toBeVisible();
@@ -46,14 +50,14 @@ test("alarm test uses an explicit command and waits for hardware acknowledgement
 });
 
 test("offline readings stay stale and cannot claim safe or apply alarm commands",async({page})=>{
-  await setup(page,{offline:true});await page.goto("/");
+  await setup(page,{offline:true});await page.goto("/devices");
   await expect(page.locator(".device-state")).toHaveText("Readings unavailable / stale");
   await expect(page.getByRole("button",{name:"Test alarm · 10 s"})).toBeDisabled();
   await expect(page.getByRole("button",{name:"Silence · 60 s"})).toBeDisabled();
 });
 
 test("old firmware keeps schedule settings usable but cannot operate the buzzer",async({page})=>{
-  await setup(page,{old:true});await page.goto("/");
+  await setup(page,{old:true});await page.goto("/devices");
   await expect(page.getByText("Upload the new MQ-2 / MQ-135 firmware",{exact:false})).toBeVisible();
   await expect(page.getByRole("button",{name:"Test alarm · 10 s"})).toBeDisabled();
   await expect(page.getByRole("button",{name:"Save device settings"})).toBeEnabled();
