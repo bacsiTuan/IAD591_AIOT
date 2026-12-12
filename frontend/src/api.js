@@ -45,6 +45,11 @@ export const api = {
   testCamera: (device, signal) => request(`/api/cameras/${encodeURIComponent(device)}/snapshot`, {
     method: "POST", signal, headers: { "X-Camera-Action": "snapshot" },
   }),
+  analyzePhoto: (blob, requestId, signal) => {
+    const body = new FormData();
+    body.append("image", blob, `parking-${requestId}.jpg`);
+    return request("/api/parking/check", { method: "POST", body, signal });
+  },
   cameraImage: async (device, requestId, signal) => {
     const result = await fetch(`${BASE}/api/cameras/${encodeURIComponent(device)}/latest.jpg?request_id=${encodeURIComponent(requestId)}`,
       { signal, cache: "no-store" });

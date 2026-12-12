@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtDuration, fmtMoney, fmtTime, sessionType } from "../api.js";
 import SlotCard from "../components/SlotCard.jsx";
@@ -11,15 +11,21 @@ export default function Status() {
   const [status, setStatus] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [error, setError] = useState("");
+  const loadSequence = useRef(0);
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current;
     try {
       const [s, recent] = await Promise.all([api.status(), api.sessions(15)]);
+      if (sequence !== loadSequence.current) return false;
       setStatus(s);
       setSessions(recent);
       setError("");
+      return true;
     } catch (e) {
+      if (sequence !== loadSequence.current) return false;
       setError(`Cannot reach API (${e.message})`);
+      return false;
     }
   }, []);
 
@@ -93,7 +99,7 @@ export default function Status() {
       {error && <div className="error">{error}</div>}
       {notice && <div className="notice">{notice}</div>}
 
-      <CameraPanel />
+      <CameraPanel onAnalysisComplete={load} />
 
       <section className="layout-panel" aria-labelledby="layout-heading">
       <div className="section-heading"><div><span className="eyebrow">PARKING MODEL</span><h2 id="layout-heading">Parking layout</h2><p>Occupancy and vehicle details from the latest analysis.</p></div><span className="layout-count">4 parking spaces</span></div>

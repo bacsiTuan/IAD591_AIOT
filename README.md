@@ -89,6 +89,15 @@ button does not run parking analysis or send Telegram messages. The previous pho
 stays visible during capture, after a failure, and while the camera is offline.
 Reloading the page also restores the latest saved photo.
 
+Press **Analyze AI** to send the exact displayed photo to the existing
+`POST /api/parking/check` pipeline. The photo stays fixed during analysis, both action
+buttons prevent overlapping clicks, and successful analysis immediately reloads the
+parking layout, counts and session history. This action uses OpenAI, commits parking
+sessions and sends the configured Telegram change notifications. It does not request
+a new camera capture and can also analyze a saved photo while the camera is offline.
+There is no automatic analysis retry; if the response is interrupted, check refreshed
+parking status before retrying. Point the camera at the full garage before capturing.
+
 Camera access uses the server-side `CAMERA_WS_TOKEN`, read automatically from the
 existing `backend/.env.camera` file, or from the frontend server environment. It must
 match the deployed backend and ESP32. Never put this key in a `VITE_*` variable.

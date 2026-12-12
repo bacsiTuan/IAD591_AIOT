@@ -17,11 +17,12 @@ function CameraIcon({ className = "", size = 24 }) {
   </svg>;
 }
 
-export default function CameraPanel() {
+export default function CameraPanel({ onAnalysisComplete }) {
   const [camera, setCamera] = useState(null);
   const [photo, setPhoto] = useState(null);
   const [dimensions, setDimensions] = useState("");
   const [busy, setBusy] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [connectionError, setConnectionError] = useState("");
@@ -33,10 +34,12 @@ export default function CameraPanel() {
   const photoRef = useRef(null);
   const wake = useRef(null);
   const captureController = useRef(null);
+  const analysisController = useRef(null);
+  const analysisActive = useRef(false);
   const pending = useRef(false);
 
   const testCamera = useCallback(async () => {
-    if (active.current || !camera?.connected || camera.pending) return;
+    if (active.current || analysisActive.current || !camera?.connected || camera.pending) return;
     active.current = { id: null, started: Date.now() };
     setBusy(true);
     setError("");
@@ -62,6 +65,42 @@ export default function CameraPanel() {
       clearTimeout(timeout);
     }
   }, [camera]);
+
+  const analyzePhoto = async () => {
+    const selected = photoRef.current;
+    if (!selected?.blob || analysisActive.current || active.current || camera?.pending) return;
+    analysisActive.current = true;
+    setAnalyzing(true);
+    setError("");
+    setMessage("Analyzing the displayed photo…");
+    const controller = new AbortController();
+    analysisController.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 240000);
+    try {
+      await api.analyzePhoto(selected.blob, selected.request_id, controller.signal);
+      if (!mounted.current) return;
+      const refreshed = await onAnalysisComplete?.();
+      if (!mounted.current) return;
+      setMessage(refreshed === false
+        ? "Analysis saved. Refresh data to load the updated parking layout."
+        : "AI analysis complete. Parking layout updated.");
+    } catch (err) {
+      if (!mounted.current) return;
+      setMessage("");
+      setError(err.status === 502
+        ? "AI analysis failed. The previous parking status is kept. Please try again."
+        : "Analysis could not be confirmed. Refresh data to check parking status before trying again.");
+      // An interrupted response may still have committed; read status without retrying the scan.
+      await onAnalysisComplete?.();
+    } finally {
+      clearTimeout(timeout);
+      analysisActive.current = false;
+      if (mounted.current) {
+        setAnalyzing(false);
+        wake.current?.();
+      }
+    }
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -89,10 +128,10 @@ export default function CameraPanel() {
         setConnectionError("");
         setLoading(false);
         const latest = state.latest_image;
-        if (latest && latest.request_id !== photoRef.current?.request_id) {
+        if (!analysisActive.current && latest && latest.request_id !== photoRef.current?.request_id) {
           const blob = await api.cameraImage(DEVICE, latest.request_id, pollController.signal);
           if (!mounted.current || controller.signal.aborted) return;
-          const next = { ...latest, url: URL.createObjectURL(blob) };
+          const next = { ...latest, blob, url: URL.createObjectURL(blob) };
           const decoded = new Image();
           decoded.src = next.url;
           try {
@@ -101,7 +140,7 @@ export default function CameraPanel() {
             URL.revokeObjectURL(next.url);
             throw new Error("The new photo could not be displayed.");
           }
-          if (!mounted.current || controller.signal.aborted) {
+          if (!mounted.current || controller.signal.aborted || analysisActive.current) {
             URL.revokeObjectURL(next.url);
             return;
           }
@@ -164,6 +203,7 @@ export default function CameraPanel() {
       mounted.current = false;
       controller.abort();
       captureController.current?.abort();
+      analysisController.current?.abort();
       clearTimeout(timer);
       wake.current = null;
       if (photoRef.current) URL.revokeObjectURL(photoRef.current.url);
@@ -182,22 +222,26 @@ export default function CameraPanel() {
       <span className={`connection-badge ${connected ? "is-online" : ""}`}><span />{stateLabel}</span>
     </div>
     <div className="camera-content">
-      <div className="camera-image-stage" aria-busy={waiting}>
+      <div className="camera-image-stage" aria-busy={waiting || analyzing}>
         {photo ? <img className="camera-photo" src={photo.url} alt="Latest photo received from the parking camera"
           onError={() => { setPhotoError("The photo could not be displayed. Refresh the dashboard to retry."); }} />
           : <div className="camera-placeholder"><CameraIcon size={44} /><strong>{loading ? "Connecting to your camera…" : "Your next photo appears here"}</strong>
             <p>{connected ? "Press Test camera to take the first photo." : "The latest saved photo will appear when available."}</p></div>}
         {photo && <span className="photo-label"><span />LATEST SNAPSHOT</span>}
         {busy && <div className="camera-capture-overlay"><span className="spinner" />Waiting for a new photo…</div>}
+        {analyzing && <div className="camera-analysis-label"><span className="spinner" />Analyzing this photo…</div>}
       </div>
       <aside className="camera-controls">
         <div className="camera-control-icon"><CameraIcon size={27} /></div>
         <h3>A real view of your garage.</h3>
         <p>Take a fresh photo from the ESP32 camera and compare it with the parking layout below.</p>
-        <button className="camera-test-button" onClick={testCamera} disabled={!connected || waiting || loading}>
+        <button className="camera-test-button" onClick={testCamera} disabled={!connected || waiting || loading || analyzing}>
           {waiting ? <span className="spinner" /> : <CameraIcon size={19} />}{busy ? "Capturing…" : camera?.pending ? "Camera busy" : "Test camera"}
         </button>
-        <p className="camera-action-note">One click, one photo. Parking analysis runs separately.</p>
+        <button className="camera-analyze-button" onClick={analyzePhoto} disabled={!photo || waiting || analyzing}>
+          {analyzing ? <span className="spinner" /> : <span aria-hidden="true">✦</span>}{analyzing ? "Analyzing…" : "Analyze AI"}
+        </button>
+        <p className="camera-action-note">Analyze the displayed photo to update parking spaces, plates and sessions. Parking changes trigger the configured Telegram notifications.</p>
         <dl className="camera-details">
           <div><dt>Camera</dt><dd>{DEVICE}</dd></div>
           <div><dt>Photo received</dt><dd>{photo ? fmtTime(photo.received_at) : "No photo yet"}</dd></div>

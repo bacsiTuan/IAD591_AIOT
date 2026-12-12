@@ -4,6 +4,11 @@ const PHOTO = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600">
 
 async function mockDashboard(page, { connected = true, hasPhoto = true } = {}) {
   let captures = 0;
+  let analyses = 0;
+  let analyzed = false;
+  let upload = null;
+  let finishAnalysis;
+  const analysisGate = new Promise((resolve) => { finishAnalysis = resolve; });
   let state = {
     device_id: "garage-1", connected, pending: null, last_capture: null,
     latest_image: hasPhoto ? { request_id: "first", received_at: "2026-12-12T02:00:00+00:00", image_bytes: 21877, source: "snapshot" } : null,
@@ -18,6 +23,20 @@ async function mockDashboard(page, { connected = true, hasPhoto = true } = {}) {
       state = { ...state, pending: { request_id: "new-photo", status: "requested", mode: "snapshot" } };
       return route.fulfill({ status: 202, json: { request_id: "new-photo", mode: "snapshot" } });
     }
+    if (url.pathname === "/api/parking/check") {
+      analyses++;
+      upload = { type: route.request().headers()["content-type"], body: route.request().postDataBuffer().toString() };
+      const success = await analysisGate;
+      if (!success) return route.fulfill({ status: 502, json: { detail: "Mock AI unavailable" } });
+      analyzed = true;
+      return route.fulfill({ json: { snapshot_id: 42, slots: [], events: {} } });
+    }
+    if (url.pathname === "/api/parking/status" && analyzed) return route.fulfill({ json: {
+      occupied_count: 1, free_count: 2, blocked_count: 1, updated_at: "2026-12-12T09:01:00",
+      slots: [1, 2, 3, 4].map((slot) => ({ slot, occupied: slot === 2,
+        plate: slot === 2 ? "29A-99999" : null, blocker: slot === 3 ? "Box" : null,
+        entered_at: "2026-12-12T09:01:00", elapsed_minutes: 0, current_fee: 0, is_parked: false })),
+    } });
     if (url.pathname === "/api/parking/status") return route.fulfill({ json: {
       occupied_count: 2, free_count: 2, blocked_count: 0, updated_at: "2026-12-12T09:00:00",
       slots: [1, 2, 3, 4].map((slot) => ({ slot, occupied: slot === 1 || slot === 3,
@@ -29,6 +48,9 @@ async function mockDashboard(page, { connected = true, hasPhoto = true } = {}) {
   });
   return {
     count: () => captures,
+    analysisCount: () => analyses,
+    upload: () => upload,
+    finishAnalysis,
     connect: (value) => { state = { ...state, connected: value }; },
     complete: () => { state = { ...state, pending: null,
       last_capture: { request_id: "new-photo", status: "completed", mode: "snapshot" },
@@ -56,6 +78,57 @@ test("one click captures once, replaces the photo and keeps it after reload", as
   await expect(photo).toBeVisible();
   await expect(page.getByText(/23.4 KB/)).toBeVisible();
   expect(camera.count()).toBe(1);
+});
+
+test("AI uses the displayed photo exactly once and immediately refreshes the parking model", async ({ page }) => {
+  const camera = await mockDashboard(page, { connected: false });
+  await page.goto("/");
+  const photo = page.getByAltText("Latest photo received from the parking camera");
+  await expect(photo).toBeVisible();
+  const oldPhoto = await photo.getAttribute("src");
+  await page.getByRole("button", { name: "Analyze AI", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Analyzing…", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Test camera", exact: true })).toBeDisabled();
+  expect(camera.analysisCount()).toBe(1);
+  expect(camera.count()).toBe(0);
+  expect(camera.upload().type).toContain("multipart/form-data; boundary=");
+  expect(camera.upload().body).toContain('name="image"; filename="parking-first.jpg"');
+  expect(camera.upload().body).toContain(PHOTO);
+  camera.finishAnalysis(true);
+  await expect(page.getByText("AI analysis complete. Parking layout updated.")).toBeVisible();
+  await expect(page.locator(".garage .slot").nth(0)).toContainText("FREE");
+  await expect(page.locator(".garage .slot").nth(1)).toContainText("29A-99999");
+  await expect(page.locator(".garage .slot").nth(2)).toContainText("BLOCKED");
+  await expect(page.locator(".garage .slot").nth(2)).toContainText("Box");
+  await expect(page.locator(".stat-occupied strong")).toHaveText("1");
+  await expect(photo).toHaveAttribute("src", oldPhoto);
+  expect(camera.analysisCount()).toBe(1);
+  await page.screenshot({ path: ".tmp/ai-dashboard.png", fullPage: true });
+});
+
+test("AI failure preserves the photo and parking model and does not retry automatically", async ({ page }) => {
+  const camera = await mockDashboard(page);
+  await page.goto("/");
+  const photo = page.getByAltText("Latest photo received from the parking camera");
+  await expect(photo).toBeVisible();
+  const oldPhoto = await photo.getAttribute("src");
+  await page.getByRole("button", { name: "Analyze AI", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Analyzing…", exact: true })).toBeDisabled();
+  camera.finishAnalysis(false);
+  await expect(page.getByRole("alert")).toContainText("AI analysis failed");
+  await expect(page.locator(".garage .slot").nth(0)).toContainText("30A-12345");
+  await expect(page.locator(".stat-occupied strong")).toHaveText("2");
+  await expect(photo).toHaveAttribute("src", oldPhoto);
+  await expect(page.getByRole("button", { name: "Analyze AI", exact: true })).toBeEnabled();
+  expect(camera.analysisCount()).toBe(1);
+});
+
+test("AI is disabled until there is a decoded photo", async ({ page }) => {
+  const camera = await mockDashboard(page, { hasPhoto: false });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Test camera", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Analyze AI", exact: true })).toBeDisabled();
+  expect(camera.analysisCount()).toBe(0);
 });
 
 test("offline camera preserves the previous photo and disables capture", async ({ page }) => {
