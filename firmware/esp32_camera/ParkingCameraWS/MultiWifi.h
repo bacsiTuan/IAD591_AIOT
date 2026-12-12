@@ -17,12 +17,12 @@ bool wifiWasConnected = false, wifiButtonPressed = false, wifiButtonHandled = fa
 bool manualWifiPortal = false, wifiSaveInProgress = false, wifiPortalWasActive = false;
 uint32_t wifiDisconnectedAt = 0, wifiButtonPressedAt = 0, wifiPortalLastUse = 0;
 String wifiPortalMenu;
-enum class MultiWifiPhase { PauseScan, Scanning, PauseConnect, Connecting, Waiting };
-MultiWifiPhase multiWifiPhase = MultiWifiPhase::PauseScan;
+enum class MultiWifiPhase { PauseConnect, Connecting, Waiting };
+MultiWifiPhase multiWifiPhase = MultiWifiPhase::Waiting;
 uint32_t multiWifiAt = 0;
-int16_t savedWifiRssi[WifiProfiles::capacity];
 uint8_t attemptedWifi = 0;
 int selectedWifi = -1;
+void tryNextSavedWifi();
 
 String wifiHtmlEscape(String text) {
   text.replace("&", "&amp;"); text.replace("<", "&lt;"); text.replace(">", "&gt;");
@@ -38,7 +38,7 @@ void resetMultiWifiCycle() {
   WiFi.setAutoReconnect(false);
   esp_wifi_scan_stop(); WiFi.disconnect(false, false); WiFi.scanDelete();
   selectedWifi = -1; attemptedWifi = 0;
-  multiWifiPhase = MultiWifiPhase::PauseScan; multiWifiAt = millis();
+  multiWifiAt = millis(); tryNextSavedWifi();
 }
 void printWifiPortal(WiFiManager *) {
   Serial.printf("Wi-Fi setup AP: %s | Password: %s\n", wifiSetupName, WIFI_SETUP_PASSWORD);
@@ -91,7 +91,7 @@ void setupWifiPortal() {
   for (uint8_t i = 0; i < wifiProfiles.count; ++i) Serial.printf("Saved Wi-Fi: %s\n", wifiProfiles.entries[i].ssid.c_str());
 }
 void tryNextSavedWifi() {
-  selectedWifi = chooseSavedWifi(savedWifiRssi, wifiProfiles.count, attemptedWifi, wifiProfiles.find(wifiProfiles.preferred));
+  selectedWifi = chooseNextSavedWifi(wifiProfiles.count, attemptedWifi, wifiProfiles.find(wifiProfiles.preferred));
   WiFi.setAutoReconnect(false); WiFi.disconnect(false, false);
   multiWifiAt = millis();
   if (selectedWifi < 0) { multiWifiPhase = MultiWifiPhase::Waiting; return; }
@@ -101,31 +101,14 @@ void tryNextSavedWifi() {
 }
 void processSavedWifi() {
   uint32_t now = millis();
-  if (multiWifiPhase == MultiWifiPhase::PauseScan && now - multiWifiAt >= 250) {
-    for (uint8_t i = 0; i < WifiProfiles::capacity; ++i) savedWifiRssi[i] = -128;
-    attemptedWifi = 0;
-    int result = WiFi.scanNetworks(true, true);
-    multiWifiAt = now;
-    multiWifiPhase = result == WIFI_SCAN_FAILED ? MultiWifiPhase::Waiting : MultiWifiPhase::Scanning;
-  } else if (multiWifiPhase == MultiWifiPhase::Scanning) {
-    int count = WiFi.scanComplete();
-    if (count >= 0) {
-      for (int i = 0; i < count; ++i) {
-        int saved = wifiProfiles.find(WiFi.SSID(i));
-        if (saved >= 0 && WiFi.RSSI(i) > savedWifiRssi[saved]) savedWifiRssi[saved] = WiFi.RSSI(i);
-      }
-      WiFi.scanDelete(); tryNextSavedWifi();
-    } else if (count == WIFI_SCAN_FAILED || now - multiWifiAt >= 15000) {
-      esp_wifi_scan_stop(); WiFi.scanDelete(); multiWifiPhase = MultiWifiPhase::Waiting; multiWifiAt = now;
-    }
-  } else if (multiWifiPhase == MultiWifiPhase::PauseConnect && now - multiWifiAt >= 250) {
+  if (multiWifiPhase == MultiWifiPhase::PauseConnect && now - multiWifiAt >= 250) {
     const SavedWifi &network = wifiProfiles.entries[selectedWifi];
     WiFi.persistent(false); WiFi.setAutoReconnect(false);
     Serial.printf("Multi-WiFi trying: %s\n", network.ssid.c_str());
     WiFi.begin(network.ssid.c_str(), network.password.c_str());
     multiWifiPhase = MultiWifiPhase::Connecting; multiWifiAt = now;
   } else if (multiWifiPhase == MultiWifiPhase::Connecting && now - multiWifiAt >= 15000) {
-    Serial.println("Wi-Fi attempt timed out; trying next visible saved network."); tryNextSavedWifi();
+    Serial.println("Wi-Fi attempt timed out; trying next saved network."); tryNextSavedWifi();
   } else if (multiWifiPhase == MultiWifiPhase::Waiting) {
     if (now - wifiDisconnectedAt >= WIFI_FALLBACK_MS) openWifiPortal(false);
     else if (now - multiWifiAt >= 5000) resetMultiWifiCycle();
@@ -170,7 +153,7 @@ void processWifiPortal() {
     wifiWasConnected = false; wifiDisconnectedAt = millis();
     if (socketStarted) webSocket.disconnect();
     if (!portal) resetMultiWifiCycle();
-    Serial.println("Wi-Fi lost. Selecting another visible saved network.");
+    Serial.println("Wi-Fi lost. Selecting another saved network.");
   }
   if (portal) return;
   processSavedWifi();

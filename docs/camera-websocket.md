@@ -156,11 +156,12 @@ the current socket; the camera reconnects automatically. The setup page changes
 router credentials only; server token and trusted CA stay in the ignored `config.h`.
 Legacy `WIFI_SSID` / `WIFI_PASSWORD` constants in an older `config.h` are no longer used.
 
-`MultiWifi.h` asynchronously scans visible networks, prefers the last successful
-saved SSID and then tries visible saved alternatives, with a 15-second connection
-timeout per profile. It never joins an unknown AP and does not switch away from a
-working network just because another one is stronger. Only advertised 2.4 GHz
-WPA/WPA2 Personal or open networks are covered; hidden SSIDs/enterprise login and
+`MultiWifi.h` tries the last successful saved SSID first and then each remaining
+saved profile, with a 15-second connection timeout per profile. Connection attempts
+are asynchronous; the driver searches for that specific SSID. A standalone background
+scan is intentionally avoided because it timed out on this S3 camera during reboot tests. It never joins an unknown AP and does not switch away from a
+working network just because another one is stronger. Only 2.4 GHz WPA/WPA2 Personal or open networks are covered; hidden SSIDs are
+not validated, and enterprise login and
 Internet reachability checks are not implemented. A router with no Internet may
 remain connected until Wi-Fi itself fails.
 

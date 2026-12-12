@@ -99,7 +99,8 @@ Ngưỡng mV cần chỉnh theo nền không khí sạch; không coi mV là ppm.
    `http://192.168.4.1`. Giữ BOOT 3 giây khi đang chạy để thêm/đổi mạng. **Configure WiFi**
    thêm một mạng, không xóa mạng khác; cùng SSID thì cập nhật mật khẩu. Tối đa 5 mạng.
    Mạng SDK cũ được nhập lại vào danh sách lúc nâng cấp. Tên mạng hiện trên trang chủ Setup.
-   Khi mất mạng, quét bất đồng bộ, thử mạng đã lưu đang thấy sóng, 15 giây mỗi lượt.
+   Khi mất mạng, thử trực tiếp lần lượt mạng đã lưu, tối đa 15 giây mỗi lượt,
+   không chờ quét Wi-Fi nền (đã quan sát timeout trên bo camera lúc khởi động lại).
    Ưu tiên mạng kết nối thành công gần nhất, nếu mất/không kết nối được sẽ thử mạng khác.
    Không chuyển qua lại khi mạng hiện tại vẫn kết nối tốt. Chỉ Wi-Fi 2,4GHz thông thường;
    không hỗ trợ SSID ẩn, đăng nhập enterprise hoặc chuyển mạng chỉ vì mất Internet.
@@ -182,6 +183,17 @@ lỗi mạng mơ hồ vẫn có thể gửi trùng. Không có hàng đợi báo
 
 Chưa thực hiện những bước phần cứng này trên mạch đã lắp. Tới lúc có phao cần ghi
 kết quả thực tế, không coi build/test giả lập là chứng minh servo hay cảm biến đã hoạt động.
+
+## Kiểm tra Wi-Fi và khởi động lại ngày 13/12/2026
+
+Đã quan sát trên ESP32-S3 COM9: NVS lưu đủ iphonetun và P305, reset vẫn còn hai mạng.
+Bản sửa thử trực tiếp SSID đã lưu tự nối P305 (192.168.2.106), WebSocket ready khoảng
+7 giây sau reset. Chụp một ảnh photo-only thành công, JPEG gốc 1600x1200, 54355 byte;
+config version được ACK, không chạy AI/không kích còi trong kiểm tra này.
+Lượt quét nền ở bản trước đã timeout trên bo nên đã thay bằng thử tuần tự các profile.
+Chưa kiểm tra chuyển thật sang hotspot iphonetun trong lượt này; danh sách và chính
+sách chọn mạng đã kiểm tra. Tại thời điểm kiểm tra, LCD/DS18B20 chưa được nhận diện;
+phần cứng các sensor/servo vẫn cần kiểm tra riêng theo bảng demo.
 
 ## Kiểm tra camera trước đây
 
