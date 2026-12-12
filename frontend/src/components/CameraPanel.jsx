@@ -234,7 +234,7 @@ export default function CameraPanel({ onAnalysisComplete }) {
       <aside className="camera-controls">
         <div className="camera-control-icon"><CameraIcon size={27} /></div>
         <h3>A real view of your garage.</h3>
-        <p>Take a fresh photo from the ESP32 camera and compare it with the parking layout below.</p>
+        <p>Take a fresh photo from the ESP32 camera and compare it with the 3D parking layout.</p>
         <button className="camera-test-button" onClick={testCamera} disabled={!connected || waiting || loading || analyzing}>
           {waiting ? <span className="spinner" /> : <CameraIcon size={19} />}{busy ? "Capturing…" : camera?.pending ? "Camera busy" : "Test camera"}
         </button>

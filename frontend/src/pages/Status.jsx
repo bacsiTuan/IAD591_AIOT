@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtDuration, fmtMoney, fmtTime, sessionType } from "../api.js";
-import SlotCard from "../components/SlotCard.jsx";
+import ParkingScene3D from "../components/ParkingScene3D.jsx";
 import CameraPanel from "../components/CameraPanel.jsx";
 
 const REFRESH_MS = 15000;
@@ -69,10 +69,21 @@ export default function Status() {
     return () => clearInterval(id);
   }, [load]);
 
+  const slots = status?.slots ?? EMPTY_SLOTS;
+
   return (
-    <section>
-      <div className="page-heading"><div><span className="eyebrow">PARKING OPERATIONS</span><h2 className="page-title">Parking overview</h2><p>Your camera and parking spaces, in one place.</p></div>
-        <button className="refresh-button" onClick={load}><span aria-hidden="true">↻</span> Refresh data</button></div>
+    <section className="dashboard-page">
+      <div className="page-heading">
+        <div>
+          <span className="eyebrow">PARKING OPERATIONS</span>
+          <h2 className="page-title">Parking overview</h2>
+          <p>Real-time ESP32 camera feed, AI vision detection, and interactive 3D garage bay model.</p>
+        </div>
+        <button className="refresh-button" onClick={load}>
+          <span aria-hidden="true">↻</span> Refresh data
+        </button>
+      </div>
+
       <div className="summary">
         <div className="stat stat-occupied">
           <span>Occupied</span>
@@ -84,12 +95,12 @@ export default function Status() {
           <strong>{status ? status.free_count : "—"}</strong>
           <small>spaces ready to park</small>
         </div>
-          <div className={`stat ${status?.blocked_count > 0 ? "stat-blocked" : ""}`}>
-            <span>Blocked</span>
-            <strong>{status ? status.blocked_count : "—"}</strong>
-            <small>spaces needing attention</small>
-          </div>
-        <div className="stat">
+        <div className={`stat ${status?.blocked_count > 0 ? "stat-blocked" : ""}`}>
+          <span>Blocked</span>
+          <strong>{status ? status.blocked_count : "—"}</strong>
+          <small>spaces needing attention</small>
+        </div>
+        <div className="stat stat-updated">
           <span>Last analysis</span>
           <strong className="small">{status?.updated_at ? fmtTime(status.updated_at) : "No analysis yet"}</strong>
           <small>latest processed parking scan</small>
@@ -99,65 +110,83 @@ export default function Status() {
       {error && <div className="error">{error}</div>}
       {notice && <div className="notice">{notice}</div>}
 
-      <CameraPanel onAnalysisComplete={load} />
+      <div className="dashboard-workspace">
+        <CameraPanel onAnalysisComplete={load} />
 
-      <section className="layout-panel" aria-labelledby="layout-heading">
-      <div className="section-heading"><div><span className="eyebrow">PARKING MODEL</span><h2 id="layout-heading">Parking layout</h2><p>Occupancy and vehicle details from the latest analysis.</p></div><span className="layout-count">4 parking spaces</span></div>
-      <div className="garage">
-        {(status?.slots ?? EMPTY_SLOTS).map((slot) => (
-          <SlotCard
-            key={slot.slot}
-            slot={slot}
+        <section className="layout-panel" aria-labelledby="layout-heading">
+          <div className="section-heading">
+            <div>
+              <span className="eyebrow">3D DIGITAL TWIN</span>
+              <h2 id="layout-heading">Parking layout</h2>
+              <p>Interactive 3D view synced with the latest AI occupancy scan.</p>
+            </div>
+            <span className="layout-count">4 parking spaces</span>
+          </div>
+
+          <ParkingScene3D
+            slots={slots}
             onRelease={status ? release : undefined}
-            busy={busySlot === slot.slot}
+            busySlot={busySlot}
           />
-        ))}
+
+          <div className="layout-legend">
+            <span><i className="legend-available" />Available</span>
+            <span><i className="legend-parked" />Parked</span>
+            <span><i className="legend-stop" />Short stop</span>
+            <span><i className="legend-blocked" />Blocked</span>
+            <span><i className="legend-monthly" />Monthly pass</span>
+          </div>
+        </section>
       </div>
-      <div className="layout-legend"><span><i className="legend-available" />Available</span><span><i className="legend-parked" />Parked</span><span><i className="legend-stop" />Short stop</span><span><i className="legend-blocked" />Blocked</span><span><i className="legend-monthly" />Monthly pass</span></div>
-      </section>
 
       <section className="activity-panel" aria-labelledby="activity-heading">
-      <div className="section-heading"><div><span className="eyebrow">PARKING SESSIONS</span><h2 id="activity-heading">Latest activity</h2></div><Link to="/history">View history <span aria-hidden="true">↗</span></Link></div>
-      <div className="activity-table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Plate</th>
-            <th>Slot</th>
-            <th>In</th>
-            <th>Out</th>
-            <th>Duration</th>
-            <th>Type</th>
-            <th>Bill</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sessions.length === 0 && (
-            <tr>
-              <td colSpan={7} className="muted">
-                No activity yet
-              </td>
-            </tr>
-          )}
-          {sessions.map((s) => (
-            <tr key={s.id}>
-              <td>
-                <Link to={`/history/${encodeURIComponent(s.plate)}`}>{s.plate}</Link>
-              </td>
-              <td>{s.slot}</td>
-              <td>{fmtTime(s.entered_at)}</td>
-              <td>
-                {s.status === "active" ? <em>still here</em> : fmtTime(s.exited_at)}
-                {s.released_manually && <span className="manual-tag"> (manual)</span>}
-              </td>
-              <td>{fmtDuration(s.duration_minutes)}</td>
-              <td>{sessionType(s)}</td>
-              <td className="money">{fmtMoney(s.amount)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      </div>
+        <div className="section-heading">
+          <div>
+            <span className="eyebrow">PARKING SESSIONS</span>
+            <h2 id="activity-heading">Latest activity</h2>
+          </div>
+          <Link to="/history">View history <span aria-hidden="true">↗</span></Link>
+        </div>
+        <div className="activity-table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Plate</th>
+                <th>Slot</th>
+                <th>In</th>
+                <th>Out</th>
+                <th>Duration</th>
+                <th>Type</th>
+                <th>Bill</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sessions.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="muted">
+                    No activity yet
+                  </td>
+                </tr>
+              )}
+              {sessions.map((s) => (
+                <tr key={s.id}>
+                  <td>
+                    <Link to={`/history/${encodeURIComponent(s.plate)}`}>{s.plate}</Link>
+                  </td>
+                  <td>{s.slot}</td>
+                  <td>{fmtTime(s.entered_at)}</td>
+                  <td>
+                    {s.status === "active" ? <em>still here</em> : fmtTime(s.exited_at)}
+                    {s.released_manually && <span className="manual-tag"> (manual)</span>}
+                  </td>
+                  <td>{fmtDuration(s.duration_minutes)}</td>
+                  <td>{sessionType(s)}</td>
+                  <td className="money">{fmtMoney(s.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
     </section>
   );
