@@ -25,3 +25,17 @@ async def responses_adapter_check():
 
 def test_responses_adapter_uses_product_normalization_and_records_real_usage():
     asyncio.run(responses_adapter_check())
+
+def test_old_slots_prompt_can_be_called_without_running_car_postprocessing():
+    async def check():
+        schema={'name':'old_slots','strict':True,'schema':{'type':'object','properties':{'slots':{'type':'array'}}}}
+        payload={'slots':[{'slot':2,'occupied':True,'plate':'A'}]}
+        response=Dump(status='completed',output_text=json.dumps(payload),usage=Dump(input_tokens=1,output_tokens=1),model='fixture',id='r-old')
+        response.model_dump=lambda **kw:{'id':'r-old'}
+        create=AsyncMock(return_value=response);client=SimpleNamespace(responses=SimpleNamespace(create=create))
+        slots,raw=await analyze_image(b'image','image/jpeg',model='fixture',layout={'configured':False,'mode':'fixed'},client=client,
+            api_mode='responses',prompt_override={'system':'actual old system','user':'old user','schema':schema},postprocess=False)
+        assert slots==[] and raw['slots']==payload['slots']
+        assert create.call_args.kwargs['input'][0]['content']=='actual old system'
+        assert create.call_args.kwargs['text']['format']['name']=='old_slots'
+    asyncio.run(check())

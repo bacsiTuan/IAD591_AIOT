@@ -163,6 +163,7 @@ def _is_unreadable(slot: dict) -> bool:
 def process_scan(
     db: Session, slots: list[dict], raw: dict | None, now: datetime | None = None,
     *, grace_misses: int | None = None,
+    exit_estimator: str | None = None,
 ) -> ScanResult:
     """Persists the snapshot and updates sessions. Commits on success.
     Telegram messages are returned (not sent) so the caller sends them after commit."""
@@ -170,6 +171,9 @@ def process_scan(
     k = get_settings().tracker_grace_misses if grace_misses is None else grace_misses
     if not isinstance(k, int) or isinstance(k, bool) or not 0 <= k <= 10:
         raise ValueError("grace_misses must be an integer between 0 and 10")
+    estimator = ("last_seen" if k else "confirmation") if exit_estimator is None else exit_estimator
+    if estimator not in {"last_seen", "confirmation"}:
+        raise ValueError("exit_estimator must be last_seen or confirmation")
     # Hide what an operator released by hand; raw_model_output keeps what the camera saw.
     slots = apply_releases(db, slots, now)
 
@@ -245,7 +249,7 @@ def process_scan(
         # Do not merge identities or keep two active sessions for the same bay.
         # last_seen is an estimate from visual evidence, not the confirmation time.
         # Retain the old K=0 behavior as an explicitly labelled immediate-exit baseline.
-        exit_time = session.last_seen_at if k else now
+        exit_time = session.last_seen_at if estimator == "last_seen" else now
         result.left.append(close_session(session, exit_time, subscribed=session.subscribed))
         result.notifications.append(_leave_message(session))
 

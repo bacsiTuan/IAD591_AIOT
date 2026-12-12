@@ -72,7 +72,7 @@ def _to_float(value) -> float | None:
         return None
 
 
-def normalize_slots(raw: dict, regions: list[dict] | None = None) -> list[dict]:
+def normalize_slots(raw: dict, regions: list[dict] | None = None, diagnostics=None) -> list[dict]:
     """Turns the model's `cars` list into exactly SLOT_COUNT slot entries (1..N).
 
     - slot comes from the model's line-based `slot`; `x_center` is the fallback and the
@@ -83,7 +83,7 @@ def normalize_slots(raw: dict, regions: list[dict] | None = None) -> list[dict]:
     - `blocker` describes non-car objects (chair, motorbike, ...) standing in the slot.
     """
     if regions is not None:
-        return normalize_regions(raw, regions)
+        return normalize_regions(raw, regions, diagnostics)
     by_slot: dict[int, dict] = {
         n: {"slot": n, "occupied": False, "plate": None, "confidence": 0.0, "blocker": None}
         for n in range(1, SLOT_COUNT + 1)
@@ -96,9 +96,11 @@ def normalize_slots(raw: dict, regions: list[dict] | None = None) -> list[dict]:
         slot = _to_int(item.get("slot"))
         if slot not in by_slot:
             slot = x_slot
+            if diagnostics is not None:diagnostics.append({'rule':'coordinate_fallback','plate':item.get('plate'),'to_slot':slot})
         if slot is None:
             continue
         if x_slot is not None and x_slot != slot:
+            if diagnostics is not None:diagnostics.append({'rule':'coordinate_disagreement_logged_only','slot':slot,'x_slot':x_slot})
             log.warning(
                 "Slot mismatch for %s: model said slot %s, x_center %.2f suggests slot %s",
                 item.get("plate") or item.get("description"), slot, x, x_slot,
@@ -118,8 +120,10 @@ def normalize_slots(raw: dict, regions: list[dict] | None = None) -> list[dict]:
         if target in taken:
             alt = car["x_slot"]
             if alt is not None and alt not in taken:
+                if diagnostics is not None:diagnostics.append({'rule':'collision_move','from_slot':target,'to_slot':alt,'plate':car['plate']})
                 target = alt
             else:
+                if diagnostics is not None:diagnostics.append({'rule':'collision_drop','slot':target,'plate':car['plate']})
                 log.warning("Two cars reported in slot %s; dropping %s", target, car["plate"])
                 continue
         taken.add(target)
@@ -148,14 +152,16 @@ def normalize_slots(raw: dict, regions: list[dict] | None = None) -> list[dict]:
         other = best_for_plate.get(p)
         if other is None or s["confidence"] > by_slot[other]["confidence"]:
             if other is not None:
+                if diagnostics is not None:diagnostics.append({'rule':'duplicate_plate_removed','slot':other,'plate':p})
                 by_slot[other]["plate"] = None
             best_for_plate[p] = n
         else:
+            if diagnostics is not None:diagnostics.append({'rule':'duplicate_plate_removed','slot':n,'plate':p})
             s["plate"] = None
     return [by_slot[n] for n in range(1, SLOT_COUNT + 1)]
 
 
-def normalize_regions(raw, regions):
+def normalize_regions(raw, regions, diagnostics=None):
     """Assign detections by both full-image coordinates, never left-to-right order."""
     by_slot = {r["slot"]: {"slot": r["slot"], "occupied": False, "plate": None,
                             "confidence": 0.0, "blocker": None} for r in regions}
@@ -170,9 +176,12 @@ def normalize_regions(raw, regions):
     for item in sorted(raw.get("cars", []) or [], key=lambda c: _to_float(c.get("confidence")) or 0, reverse=True):
         slot = region_for(item)
         if slot is None or by_slot[slot]["occupied"]:
+            if diagnostics is not None:diagnostics.append({'rule':'region_detection_drop','reported_slot':item.get('slot'),'assigned_slot':slot})
             continue
+        if diagnostics is not None:diagnostics.append({'rule':'region_assignment','reported_slot':item.get('slot'),'assigned_slot':slot})
         plate = normalize_plate(item.get("plate"))
         if plate in seen_plates:
+            if diagnostics is not None:diagnostics.append({'rule':'duplicate_plate_removed','slot':slot,'plate':plate})
             plate = None
         if plate:
             seen_plates.add(plate)
@@ -233,7 +242,8 @@ layout describes the configured arrangement; notes gives uncertainty, or an empt
 
 
 async def analyze_image(image_bytes: bytes, content_type: str | None, *, model=None, layout=None,
-                        client=None, api_mode="chat", reasoning_effort=None, max_output_tokens=None) -> tuple[list[dict], dict]:
+                        client=None, api_mode="chat", reasoning_effort=None, max_output_tokens=None,
+                        prompt_override=None, postprocess=True) -> tuple[list[dict], dict]:
     """Returns (normalized_slots, raw_model_output)."""
     client = client or _get_client()
     layout = layout if layout is not None else await run_in_threadpool(get_layout)
@@ -268,6 +278,12 @@ Do not assume real-world dimensions, parking legality, or that a visually empty 
                 for value in node:array_schema(value)
         array_schema(wire)
         schema = {"name":"curbside_objects","strict":True,"schema":wire}
+    if prompt_override is not None:
+        if layout.get("mode") == "curbside":
+            raise VisionError("Prompt ablation supports fixed spaces only")
+        if set(prompt_override) != {"system", "user", "schema"}:
+            raise VisionError("Prompt override must specify system, user and schema")
+        system, text, schema = prompt_override["system"], prompt_override["user"], prompt_override["schema"]
     mime = content_type if content_type and content_type.startswith("image/") else "image/jpeg"
     if layout["configured"]:
         mime = "image/jpeg"
@@ -333,6 +349,6 @@ Do not assume real-world dimensions, parking legality, or that a visually empty 
             raise VisionError("AI returned invalid curbside footprints; previous results were kept") from exc
         raw["_inference"] = inference
         return [], raw
-    slots = normalize_slots(raw, layout["slots"] if layout["configured"] else None)
+    slots = normalize_slots(raw, layout["slots"] if layout["configured"] else None) if postprocess else []
     raw["_inference"] = inference
     return slots, raw

@@ -36,20 +36,20 @@ def score(label,slots):
     for i in range(1,5):
         truth=label[f's{i}'];r=by_id.get(i,{})
         category='car' if truth.startswith('car:') else 'blocker' if truth.startswith('blocker:') else 'empty'
-        predicted='car' if r.get('occupied') else 'blocker' if r.get('blocker') else 'empty'
+        predicted='invalid' if r.get('invalid') else 'car' if r.get('occupied') else 'blocker' if r.get('blocker') else 'empty'
         classes.append(category==predicted)
         match=category==predicted
         if truth.startswith('car:'):
             value=truth.partition(':')[2]
             if value=='?':match=match and not r.get('plate')
             else:
-                expected=canonical(value);got=canonical(r.get('plate')) if r.get('occupied') else ''
+                expected=canonical(value);got=canonical(r.get('plate')) if r.get('occupied') and not r.get('invalid') else ''
                 plate_n+=1;plate_hits+=expected==got;chars+=len(expected);edits+=edit_distance(expected,got)
                 match=match and expected==got
         exact.append(match)
         blocker_n+=category=='blocker';blocker_hits+=category=='blocker' and bool(r.get('blocker'))
         false_blockers+=category!='blocker' and bool(r.get('blocker'))
-    return dict(scene_correct=all(exact),slot_hits=sum(classes),slot_n=4,plate_hits=plate_hits,plate_n=plate_n,
+    return dict(scene_correct=all(exact),slot_exact=exact,slot_class_correct=classes,slot_hits=sum(classes),slot_n=4,plate_hits=plate_hits,plate_n=plate_n,
                 plate_chars=chars,plate_edits=edits,blocker_n=blocker_n,blocker_hits=blocker_hits,false_blockers=false_blockers)
 def cost(usage,model):
     if not usage:return None
@@ -63,6 +63,26 @@ def mcnemar(a,b):
     ab=sum(x and not y for x,y in zip(a,b));ba=sum(y and not x for x,y in zip(a,b));n=ab+ba
     return {'a_only':ab,'b_only':ba,'p_exact':min(1,2*sum(math.comb(n,i) for i in range(min(ab,ba)+1))/(2**n)) if n else 1}
 
+def prepare_dataset(dataset,split):
+    with (dataset/'labels.csv').open(encoding='utf-8-sig',newline='') as f:all_labels=list(csv.DictReader(f))
+    if len({r['image'] for r in all_labels})!=len(all_labels):raise ValueError('Duplicate image labels')
+    for label in all_labels:
+        if Path(label['image']).name!=label['image'] or not label['image'].endswith('.jpg'):raise ValueError('Invalid image filename')
+        if any(not v or not (v=='empty' or v.startswith('car:') or v.startswith('blocker:')) for v in [label[f's{i}'] for i in range(1,5)]):raise ValueError('Incomplete human labels')
+    labels=[r for r in all_labels if r['split']==split]
+    if not labels:raise ValueError('No human-labelled images in selected split')
+    layout=json.loads((dataset/'layout.json').read_text(encoding='utf-8'))
+    if layout.get('mode')!='fixed':raise ValueError('Fixed-space evaluation requires fixed mode')
+    hashes={'labels.csv':sha(dataset/'labels.csv'),'layout.json':sha(dataset/'layout.json'),
+            **{f'images/{r["image"]}':sha(dataset/'images'/r['image']) for r in all_labels}}
+    pipeline_root=Path(__file__).resolve().parents[1]/'app'
+    pipeline={s:sha(pipeline_root/s) for s in ['services/vision.py','prompts.py']}
+    if split=='test':
+        frozen=dataset/'frozen.json'
+        if not frozen.exists() or json.loads(frozen.read_text())!={'files':hashes,'pipeline':pipeline}:raise ValueError('Test data or pipeline not frozen, or changed')
+        if len(labels)!=90:raise ValueError('The planned held-out test requires 90 independent scenes')
+    return labels,layout,hashes,pipeline
+
 def summarize(output,records,labels,models):
     by_image={r['image']:r for r in labels};primary={};summary=[];fail_score={k:0 for k in score(labels[0],[])}
     for model in models:
@@ -72,7 +92,7 @@ def summarize(output,records,labels,models):
         # API errors are failures, not all-empty predictions. Preserve GT denominators.
         for label,s in zip(labels,scores):
             row=first.get(label['image'])
-            if not row or row.get('status')!='ok':s.update(scene_correct=False,slot_hits=0,plate_hits=0,blocker_hits=0)
+            if not row or row.get('status')!='ok':s.update(scene_correct=False,slot_hits=0,plate_hits=0,blocker_hits=0,slot_exact=[False]*4,slot_class_correct=[False]*4)
         def ratio(n,d):
             denominator=sum(s[d] for s in scores);return sum(s[n] for s in scores)/denominator if denominator else None
         success=sum(primary[model]);n=len(labels);costs=[r['cost_usd'] for r in all_rows if r.get('cost_usd') is not None]
@@ -150,31 +170,17 @@ def main():
     p.add_argument('--split',choices=['dev','test'],default='dev');p.add_argument('--models',nargs='+',choices=list(MODELS),default=list(MODELS))
     p.add_argument('--execute',action='store_true');p.add_argument('--max-calls',type=int);p.add_argument('--max-usd',type=float)
     args=p.parse_args()
-    with (args.dataset/'labels.csv').open(encoding='utf-8-sig',newline='') as f:all_labels=list(csv.DictReader(f))
-    if len({r['image'] for r in all_labels})!=len(all_labels):raise SystemExit('Duplicate image labels')
-    labels=[r for r in all_labels if r['split']==args.split]
-    if not labels:raise SystemExit('No human-labelled images in selected split; collect and label originals first')
-    for label in labels:
-        if Path(label['image']).name!=label['image'] or not label['image'].endswith('.jpg'):raise SystemExit('Invalid image filename')
-        if any(not v or not (v=='empty' or v.startswith('car:') or v.startswith('blocker:')) for v in [label[f's{i}'] for i in range(1,5)]):raise SystemExit('Incomplete human labels')
-    layout=json.loads((args.dataset/'layout.json').read_text(encoding='utf-8'))
-    if layout.get('mode')!='fixed':raise SystemExit('The fixed-space evaluation requires fixed mode')
-    pipeline_root=Path(__file__).resolve().parents[1]/'app'
-    hashes={'labels.csv':sha(args.dataset/'labels.csv'),'layout.json':sha(args.dataset/'layout.json'),
-            **{f'images/{r["image"]}':sha(args.dataset/'images'/r['image']) for r in all_labels}}
+    try:labels,layout,hashes,pipeline=prepare_dataset(args.dataset,args.split)
+    except ValueError as e:raise SystemExit(str(e)) from None
     config={'split':args.split,'models':args.models,'repeats':3,'api_mode':'responses','reasoning_effort':'medium','max_output_tokens':4096,
-            'dataset_sha256':hashes,'pipeline_sha256':{s:sha(pipeline_root/s) for s in ['services/vision.py','prompts.py']},
+            'dataset_sha256':hashes,'pipeline_sha256':pipeline,
             'prices':{m:{'input':MODELS[m][0],'cached':MODELS[m][1],'output':MODELS[m][2],'source':f'https://developers.openai.com/api/docs/models/{MODELS[m][3]}'} for m in args.models},
             'prices_checked_at':'2026-12-13','originals':'Unmodified saved JPEGs. Product region_request consistently re-encodes model input and adds a second annotated image.'}
-    if args.split=='test':
-        frozen=args.dataset/'frozen.json'
-        if not frozen.exists() or json.loads(frozen.read_text())!={'files':hashes,'pipeline':config['pipeline_sha256']}:raise SystemExit('Test data/configuration not frozen or changed. Do not tune on held-out test.')
-        if len(labels)!=90:raise SystemExit('The planned held-out test requires 90 independent labelled scenes')
     print(json.dumps({'dry_run':not args.execute,'images':len(labels),'planned_paid_calls':len(labels)*len(args.models)*3,'models':args.models,
         'required_api':'Responses for ALL comparison models; same product prompts, schema, preprocessing and normalize_slots',
         'no_parking_or_telegram_writes':True,'limits':'Call cap + post-response USD circuit breaker; one call can exceed remaining USD limit'},indent=2))
     if args.execute:
-        if not args.max_calls or not args.max_usd or args.max_calls<1 or args.max_usd<=0:p.error('Positive call and USD limits required')
+        if not args.max_calls or not args.max_usd or args.max_calls<1 or not math.isfinite(args.max_usd) or args.max_usd<=0:p.error('Positive finite call and USD limits required')
         asyncio.run(run(args,labels,layout,config))
 
 if __name__=='__main__':main()

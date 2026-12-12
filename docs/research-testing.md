@@ -1,5 +1,7 @@
 # Thực hiện kế hoạch nghiên cứu Smart Parking AIoT
 
+**Kế hoạch chính:** [research-test-plan.md](research-test-plan.md), bản 2 ngày 13/12/2026. Công cụ A/B/C, S0–S4, p=0, hai tham chiếu và ma trận F0–F6 đã được bổ sung. Lệnh chạy và quy trình seal/reuse chi tiết: [backend/research/README.md](../backend/research/README.md). Ablation mặc định chỉ dry-run, không gọi API trả phí. Kết quả v1 giữ riêng; 6.400 lượt cũ không thay thế đối chứng p=0 mới.
+
 Đã chốt với người thực hiện: **K = số lượt mất biển số liên tiếp được bỏ qua**. K=2 giữ phiên qua 2 lượt; lượt thứ 3 mới xác nhận kết thúc. Các lượt phải là phân tích thành công; lỗi mạng/API không tự trở thành một quan sát ô trống.
 
 ## 1. Những điểm phải sửa trong kế hoạch gốc
@@ -29,20 +31,20 @@ Kiểm tra trạng thái, chỉ đọc:
 ## 3. Test 1 — thu ảnh và ghi nhãn trước
 
 1. Vào web → **Devices**, tắt **Automatic capture** trong lúc thu các cảnh độc lập. Nút chụp dưới đây chỉ lấy ảnh, không gọi AI hay cập nhật phiên.
-2. Giữ cố định camera, đèn tương ứng và 4 polygon ID 1–4. Ghi độ cao, góc nghiêng, khoảng cách; chụp lại vị trí lắp. Nếu đổi camera/layout sau khi bắt đầu, tạo bộ dữ liệu khác.
-3. `scenes.csv` đã có 120 mã cảnh: 30 mỗi nhóm L1–L4; 30 dev và 90 test. **Chưa có ảnh/nhãn nào được bịa sẵn.** Bộ dev gồm 001–008, 031–038, 061–067, 091–097.
+2. Giữ cố định camera, đèn tương ứng và cấu hình 4 ô ID 1–4. Hiện dùng 4 ô mặc định, chưa lưu polygon riêng. Ghi độ cao, góc nghiêng, khoảng cách; chụp lại vị trí lắp. Nếu đổi camera/layout sau khi bắt đầu, tạo bộ dữ liệu khác.
+3. `scenes.csv` có kế hoạch 120 cảnh: 30 mỗi nhóm L1–L4; 30 dev và 90 test. **120 là quy mô dự kiến, không phải yêu cầu bắt buộc của reviewer.** Thu pilot 8–12 cảnh dev trước; nếu đổi cỡ mẫu, chốt trước held-out và cập nhật công cụ đang cố định 120/90. Đã có cảnh 001 và 002 với nhãn người thực hiện xác nhận; không chụp lại/ghi đè. Bộ dev gồm 001–008, 031–038, 061–067, 091–097.
 4. Mỗi cảnh phải sắp xếp lại mô hình thật, rồi chụp đúng một ảnh. Trộn ô trống, 1–4 xe, đổi thẻ biển số, hộp/vật cản, đỗ lệch. Không dùng liên tiếp nhiều khung cùng cách bố trí làm các cảnh độc lập.
 
 ```powershell
-.\.venv\Scripts\python.exe -m research.lab capture scene_001
+.\.venv\Scripts\python.exe -m research.lab capture scene_003
 ```
 
-Ảnh JPEG gốc lưu vào `images\scene_001.jpg`; metadata có request ID, SHA-256, kích thước ảnh và thời gian nhận. Không ghi đè ảnh đã có.
+Ví dụ trên dùng sau khi đã sắp xếp và xác nhận cảnh 003. Ảnh JPEG gốc lưu theo scene ID trong `images`; metadata có request ID, SHA-256, kích thước ảnh và thời gian nhận. Không ghi đè ảnh đã có.
 
 5. Mở ảnh vừa lưu và ghi nhãn **theo ID ô đã cấu hình**, không theo thứ tự xe. Ví dụ sau chỉ dùng khi cảnh thật đúng như vậy:
 
 ```powershell
-.\.venv\Scripts\python.exe -m research.lab label scene_001 --slots 'car:30A66666|empty|blocker:box|car:?'
+.\.venv\Scripts\python.exe -m research.lab label scene_003 --slots 'empty|car:30A66666|empty|empty'
 ```
 
 Các nhãn hợp lệ: `empty`, `car:BIENSO`, `car:?`, `blocker:mô tả`. Người ghi nhãn phải kiểm tra thẻ biển số ngoài đời. `car:?` dùng khi ảnh không đủ bằng chứng đọc biển. Có thể sửa lỗi gõ trong `labels.csv` **trước khi freeze**; ghi lại thay đổi và người kiểm tra.
@@ -73,15 +75,31 @@ Freeze lưu hash ảnh, nhãn, layout và code vision/prompt. Benchmark test t�
 
 ## 4. Test 2 — mô phỏng tracker thật
 
+Lệnh sau chạy protocol v2: S0 không chờ/giờ xác nhận; S1 không chờ/last_seen; S2 chờ 1/last_seen; S3 chờ 2/last_seen; S4 chờ 3/last_seen. Cùng tracker sản phẩm, estimator tường minh, mặc định production được giữ nguyên.
+
 ```powershell
-.\.venv\Scripts\python.exe -m research.tracker_experiment --output '..\..\output\Group1_SmartParking_ResearchTests\Test2_NewRun' --visits 100
+.\.venv\Scripts\python.exe -m research.tracker_experiment_v2 --output '..\..\output\Group1_SmartParking_ResearchTests\Test2_v2_NewRun' --suite all --visits 100 --seeds 591 --quiet
 ```
 
-64 thiết lập: 4 tỉ lệ lỗi × 4 độ dài burst × (bản cũ K=0 + K=1,2,3), mỗi thiết lập 100 lượt. Từng lượt quét gọi chính `process_scan`, ghi snapshot/session bằng SQLAlchemy vào **SQLite memory riêng**. Không mở DB thật, không gọi AI, không gửi Telegram. “Thông báo giả” là thông báo vào/ra mà tracker sinh ra trong mô phỏng, không phải tin nhắn thực tế đã gửi.
+Ma trận p>0 có 8.000 lượt/seed; p=0 riêng có 500 lượt/seed. `--suite all` chạy thêm F0–F6/vé tháng và case biên giây/pha đến, nên tổng lớn hơn 8.500. Oracle độc lập đối chiếu 38 case phí/vé tháng trước khi chạy. Từng lượt gọi `process_scan` và ghi snapshot/session bằng SQLAlchemy vào **SQLite memory riêng**. Không mở DB thật, không gọi AI, không gửi Telegram. “Thông báo giả” là nội dung sinh ra, chưa gửi thật.
 
-Gilbert–Elliott có trạng thái tốt đọc đúng và trạng thái xấu xóa nhận diện; xác suất hồi phục 1/B, xác suất vào lỗi p/((1-p)B), khởi tạo theo phân phối dừng. Xe có thời lượng 20–180 phút, 4 xe song song; cùng chuỗi lỗi và thời lượng cho mọi K. Đây là **mô hình lỗi giả định**, chưa được fit từ lỗi OV3660; không đại diện kết quả camera thật và không mô phỏng lỗi thay thế biển.
+Gilbert–Elliott có trạng thái tốt đọc đúng và trạng thái xấu xóa nhận diện; xác suất hồi phục 1/B, xác suất vào lỗi p/((1-p)B), khởi tạo dừng. Xe có thời lượng 20–180 phút kèm pha/giây, tối đa 4 xe song song; cùng truth/lỗi cho mọi policy. F3 chèn substitution, F4 rời sau hụt, F5 thay xe thật và F6 bỏ quan sát API là các case riêng. Đây là **mô hình giả định**, chưa fit từ OV3660, không phải đo camera thật.
 
-`manifest.json` ghi seed, commit, tình trạng working tree, hash code, định nghĩa K và giới hạn. `visits.csv` ghi từng lượt; `trace_*.jsonl` ghi từng lượt quét + sự kiện; `summary.json` có tổng hợp và Wilson. Đợt đầu là phát triển, chưa phải số liệu xác nhận cuối cho bài báo.
+`manifest.json` ghi seed, commit, working tree, hash/source, K và giới hạn. `visits.csv` có actual/expected và lỗi tiền/giờ theo **chuẩn quan sát lý tưởng lẫn chuẩn vật lý**; `trace-*.jsonl.gz` có truth/quan sát/sự kiện/counter; `summary.json` có tổng hợp/Wilson. Dữ liệu được flush từng thiết lập, giữ cả khi gate lỗi. p=0 yêu cầu S1–S4 khớp chuẩn quan sát, không bắt buộc khớp giờ vật lý 100%. Đợt phát triển không tự trở thành số liệu xác nhận cuối.
+
+### 4B. Prompt A/B/C
+
+```powershell
+.\.venv\Scripts\python.exe -m research.ablation --dataset '..\..\output\Group1_SmartParking_ResearchTests\dataset' --output '..\..\output\Group1_SmartParking_ResearchTests\Test1B_Dev' --old-prompt research/prompts/oldest_archived.json
+```
+
+Đây là dry-run. A dùng prompt bundle chỉ định; B dùng prompt mới trước sửa quyết định; C dùng **chính raw response B** qua hậu xử lý thật, không gọi model lần nữa. Đầu ra có bảng corrected/introduced/remaining_wrong/unchanged_correct, response ID và các quy tắc thực sự chạy.
+
+Git tìm được bản cũ nhất `42f6202` là cars-based, **chưa tìm thấy nguyên văn bản trả 4 ô được nhắc trong bài**. Bundle lưu commit/hash/giới hạn, không gọi nó là bản 4 ô gốc. A/B còn khác schema/khả năng nhận vật cản và thẻ biển, phải công khai khi viết bài. Công cụ nhận `format=slots` nếu sau này có prompt đó, hoặc nhận bản tái dựng có provenance ghi rõ.
+
+Khi duyệt ngân sách, thêm `--execute --max-calls N --max-usd X`. `--reuse-new-run PATH --reuse-only` chấm B/C từ log xếp hạng, không gọi API; thiếu A thì `complete=false`. Resume đúng thư mục/cấu hình. Tái dùng bị từ chối khi khác ảnh/model/prompt/tham số/source hoặc dùng một response thành nhiều lần lặp. Ledger tiền chỉ tính API call chung B/C một lần.
+
+Trước held-out: freeze đủ ảnh/nhãn, chạy ablation với `--split test --seal` **trước cả lời gọi held-out của bảng xếp hạng**. Seal không gọi API; sửa prompt/model/protocol sau đó bị từ chối. Mock/replay để kiểm tra công cụ không phải kết quả nhận diện OV3660.
 
 ## 5. Test 3 — chứng minh thật, chỉ bắt đầu khi đã chuẩn bị mô hình
 
@@ -94,9 +112,9 @@ Gilbert–Elliott có trạng thái tốt đọc đúng và trạng thái xấu 
 
 Lưu `id` trả về. Recorder mặc định tắt, chỉ chạy sau lệnh này và tự kết thúc khi đạt quota. Ảnh gốc làm tăng dung lượng DB; 500 ảnh là giới hạn lượt, không phải giới hạn byte. Cần dừng/xuất sau đợt test. Chưa tự bật recorder chính thức trước khi người thử sẵn sàng.
 
-3. Dùng `Test3_Trials.csv`: 24 lượt, 6 đợt × 4 ô, đủ 6 đối chứng + 4 lỗi một lượt + 6 lỗi hai lượt + 4 lỗi ba lượt + 4 che camera/tắt đèn. Mỗi lượt phải có biển số/thẻ riêng hoặc đối chiếu rõ giữa các đợt.
+3. Dùng **`Test3_Trials_Review_v2.csv`**: vẫn 24 lượt, phân lại 6 đối chứng + 3 lỗi một lượt + 3 lỗi hai lượt + 3 lỗi ba lượt + 3 mục tiêu đọc nhầm biển + 3 rời sau đọc hụt + 3 che camera/tắt đèn. File `Test3_Trials.csv` cũ giữ làm lịch sử, không cộng thành 48 lượt. Mỗi lượt phải có biển số/thẻ riêng hoặc đối chiếu rõ giữa các đợt.
 4. Quay video có đồng hồ hoặc ghi giờ UTC/Vietnam rõ ràng, đồng bộ với server. Ghi giờ đặt xe thật, lấy xe thật và thời điểm bắt đầu/kết thúc che biển. Dùng thời gian thật để tính phí kỳ vọng; thời lượng “gợi ý” chỉ là lịch dự kiến.
-5. Gây lỗi sau khi hệ thống đã nhận diện xe ổn định. Đếm **lượt phân tích thực sự trả `plate=null`/không thấy xe**, không chỉ đếm phút che. Khi đã đủ lượt, bỏ che và đợi đọc lại trước khi lấy xe ra. Một ảnh AI đọc thành biển khác phải ghi là lỗi thay thế, không đổi thành “mất đọc” cho đẹp kết quả.
+5. Gây lỗi sau khi hệ thống đã nhận diện xe ổn định. Đếm **lượt phân tích thực sự trả `plate=null`/không thấy xe**, không chỉ đếm phút che. Với nhóm phục hồi, bỏ che và đợi đọc lại trước khi lấy xe ra; với nhóm **rời sau hụt**, lấy xe ra sau 1/2 lượt mất đọc và không có lần đọc lại. Một ảnh AI đọc thành biển khác phải ghi là lỗi thay thế. Không đổi thẻ A thành B rồi gọi đó là lỗi OCR; nếu chưa gây được substitution thật, ghi nhận hạn chế và đối chiếu replay mô phỏng riêng.
 6. Với K=2, kiểm tra một/hai lượt mất đọc có giữ một phiên; ba lượt thì có thể kết thúc/tách phiên. Khi xe rời, đợi xác nhận đến lượt mất đọc thứ ba. Không bấm “release” thủ công để thay cho sự kiện xe ra. Thông báo sẽ trễ khoảng 2 chu kỳ kể từ lượt đầu không thấy, có thêm thời gian AI/mạng; không gọi đó là giờ rời thật.
 7. Dừng và tải log, thay ID thật:
 
