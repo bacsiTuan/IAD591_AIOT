@@ -1,6 +1,6 @@
 # Smart Parking Garage
 
-A FastAPI backend that reads a photo of a 4-slot garage with OpenAI vision. It tracks each car by license plate, bills parked cars, and sends a Telegram message when a car enters or leaves. A React dashboard shows the live status and each car's history.
+A FastAPI backend and ESP32-S3 camera with configurable parking regions, AI plate/occupancy analysis, curbside gap surveys and an interactive React/3D dashboard. Fixed-space visits support billing, monthly passes and Telegram events. MQ-2/MQ-135 inputs drive a local TMB12A05 buzzer independently of the cloud, with telemetry and test controls on the web. See the [complete demo setup and wiring](docs/demo-setup.md).
 
 ```
 backend/   FastAPI + SQLAlchemy (MySQL) + OpenAI + Telegram
@@ -10,12 +10,12 @@ frontend/  Vite + React dashboard (no login)
 ## How it works
 
 1. The server can push a capture command over WebSocket to an ESP32-S3, which sends a JPEG back on the same connection. Existing upload clients can still call `POST /api/parking/check`. See [camera WebSocket setup and ESP32 code](docs/camera-websocket.md).
-2. OpenAI vision returns, for slots 1–4 (left to right, divided by the white lines), whether the slot is occupied and the plate.
+2. OpenAI vision returns occupancy, readable plates and objects for drawn regions (legacy default: four left-to-right slots). Curbside mode instead rectifies one calibrated strip and reports visible gaps without billing sessions.
 3. The result is saved as a JSON snapshot in the `snapshots` table.
 4. The scan is compared with the open sessions in `parking_sessions`:
    - **new plate** → session opened, Telegram "🚗 Car entered"
    - **plate still there** → `last_seen_at` updated; marked **parked** once the stay is over 5 minutes
-   - **plate gone** → session closed (exit time = last time the car was seen), bill calculated, Telegram "🏁 Car left"
+   - **plate gone** → session closed at the first absent scan, bill calculated, Telegram "🏁 Car left". A transient unreadable plate can fragment a visit; the paper's grace-rule experiment is not deployed.
 5. Billing is counted from arrival, using the server's clock:
    - 5 min or less → stop, **$0**
    - otherwise **$1 per full hour**, plus **$0.50** if the leftover is under 30 min, or **$1** if it is 30 min or more
@@ -24,7 +24,9 @@ frontend/  Vite + React dashboard (no login)
 6. **Monthly passes:** a plate with a pass in the `subscriptions` table is never billed while the pass is valid. The pass is checked against the date of each scan, and both the start date and the end date count as valid days. Passes are added and removed on the dashboard's **Monthly passes** page.
 7. **Blocked slots:** OpenAI also reports objects in a slot that are not cars (a motorbike, a chair, a box, ...). When a slot becomes blocked, Telegram gets "🚧 Slot N is blocked". When the object is gone, it gets "✅ Slot N is clear again". There is one message per change, not one per scan.
 
-The prompt and rules are hardcoded in `backend/app/prompts.py` and `backend/app/config.py`.
+8. Automatic capture can be enabled on the web (default off, interval 60 seconds). The backend scheduler keeps running when the browser closes; photo-only and AI modes are separate. The local MQ alarm does not wait for that interval or an AI response.
+
+Vision instructions are in `backend/app/prompts.py` and `backend/app/services/vision.py`; rules are in `backend/app/config.py`. Device thresholds and capture settings are stored in `camera_controls`.
 
 ## Backend setup
 

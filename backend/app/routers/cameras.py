@@ -6,6 +6,10 @@ import logging
 import re
 from contextlib import suppress
 from secrets import compare_digest
+from typing import Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ValidationError
 
 from fastapi import APIRouter, Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
@@ -16,6 +20,7 @@ from app.routers.parking import process_parking_image
 from app.services.cameras import CameraConnection, camera_hub, utc_now
 from app.services.camera_images import latest_jpeg, latest_metadata, save_latest
 from app.services.layouts import get_layout
+from app.services.device_control import DeviceSettings, Telemetry, device_runtime, read_control, save_control
 
 router = APIRouter(prefix="/api/cameras", tags=["cameras"])
 log = logging.getLogger(__name__)
@@ -64,6 +69,59 @@ async def request_snapshot(device_id: str):
     return await camera_hub.request_capture(
         device_id, get_settings().camera_image_timeout_seconds, snapshot=True
     )
+
+
+@router.get("/{device_id}/control", dependencies=[Depends(require_camera_token)])
+async def device_control(device_id: str):
+    if not DEVICE_ID.fullmatch(device_id):
+        raise HTTPException(422, "Invalid device ID")
+    result = await run_in_threadpool(read_control, device_id)
+    connection = camera_hub.connections.get(device_id)
+    return {**result, "device_id": device_id, "connected": bool(connection and connection.ready),
+            "safety_supported": bool(connection and connection.safety_supported),
+            "last_command": connection.last_command if connection else None,
+            "schedule_error": device_runtime.schedule_errors.get(device_id)}
+
+
+@router.put("/{device_id}/control", dependencies=[Depends(require_camera_token)])
+async def configure_device(device_id: str, settings: DeviceSettings):
+    if not DEVICE_ID.fullmatch(device_id):
+        raise HTTPException(422, "Invalid device ID")
+    result = await run_in_threadpool(save_control, device_id, settings)
+    device_runtime.reset_schedule(device_id)
+    connection = camera_hub.connections.get(device_id)
+    if connection and connection.ready and connection.safety_supported:
+        await send_result(connection, {"type": "device_config", "version": result["version"], "settings": result["settings"]})
+    return await device_control(device_id)
+
+
+class DeviceCommand(BaseModel):
+    action: Literal["test_alarm", "silence", "resume"]
+
+
+@router.post("/{device_id}/command", status_code=202, dependencies=[Depends(require_camera_token)])
+async def device_command(device_id: str, body: DeviceCommand):
+    if not DEVICE_ID.fullmatch(device_id):
+        raise HTTPException(422, "Invalid device ID")
+    connection = camera_hub.connections.get(device_id)
+    if not connection or not connection.ready:
+        raise HTTPException(404, "Camera is offline")
+    if not connection.safety_supported:
+        raise HTTPException(409, "Upload the safety-enabled firmware first")
+    previous = connection.last_command
+    if previous and previous["status"] == "requested":
+        # Retry is explicit after 10 s; a lost acknowledgement is never labelled success.
+        from datetime import datetime, timezone
+        if (datetime.now(timezone.utc) - datetime.fromisoformat(previous["requested_at"])).total_seconds() < 10:
+            raise HTTPException(409, "Wait for the previous device command acknowledgement")
+    command = {"request_id": uuid4().hex, "action": body.action, "status": "requested", "requested_at": utc_now()}
+    connection.last_command = command
+    try:
+        await connection.send({"type": "device_command", **command})
+    except (WebSocketDisconnect, RuntimeError, OSError):
+        command["status"] = "error"
+        raise HTTPException(503, "Device command could not be sent")
+    return command
 
 
 @router.get("/{device_id}/state", dependencies=[Depends(require_camera_token)])
@@ -213,6 +271,28 @@ async def handle_text(connection: CameraConnection, text: str) -> None:
     if kind == "ping":
         await connection.send({"type": "pong"})
         return
+    if kind == "hello" and message.get("safety_version") == 1:
+        connection.safety_supported = True
+        config = await run_in_threadpool(read_control, connection.device_id)
+        await connection.send({"type": "device_config", "version": config["version"], "settings": config["settings"]})
+        return
+    if kind == "telemetry" and connection.safety_supported:
+        try:
+            report = Telemetry.model_validate(message)
+        except ValidationError:
+            await connection.send({"type": "error", "code": "invalid_telemetry"})
+            return
+        if not connection.telemetry_task or connection.telemetry_task.done():
+            connection.telemetry_task = asyncio.create_task(device_runtime.telemetry(connection, report))
+        return
+    if kind == "command_ack" and connection.safety_supported:
+        command = connection.last_command
+        if command and command["request_id"] == message.get("request_id") and message.get("status") == "applied":
+            command["status"] = "applied"
+            command["acknowledged_at"] = utc_now()
+            return
+        await connection.send({"type": "error", "code": "unexpected_ack"})
+        return
     pending = connection.pending
     if (kind not in {"capture_started", "capture_error"} or not pending
             or message.get("request_id") != pending["request_id"]
@@ -269,5 +349,7 @@ async def camera_socket(websocket: WebSocket, device_id: str):
             # Keep its ID reserved until then, so a reconnect cannot race this scan.
             if connection.processing_task:
                 await connection.processing_task
+            if connection.telemetry_task:
+                await connection.telemetry_task
         finally:
             camera_hub.disconnect(connection)

@@ -57,9 +57,12 @@ curl -X POST -H "X-Camera-Token: $CAMERA_WS_TOKEN" \
 HTTP 401: wrong/missing token; 404: offline device; 409: capture already in progress;
 503: disabled feature or connection not ready. Query `GET /api/cameras` for completion:
 202 is **not** confirmation that the image has been captured or analyzed.
-There is no automatic periodic capture: call the POST endpoint from your server
-scheduler when needed (for example once a minute). Failed uploads/analysis are not
-automatically retried, avoiding repeated AI charges and stale-frame replay.
+Automatic capture is available through the dashboard's device controls. It defaults
+to off with a 60-second interval; settings persist in the database and the backend
+scheduler dispatches fresh commands without the browser remaining open. Photo-only
+and photo-plus-AI modes are supported. Busy intervals are skipped without a backlog.
+Failed uploads/analysis are not replayed automatically; the next enabled interval
+requests a new exposure. See [integrated demo and wiring](demo-setup.md).
 
 ## Wire protocol v1
 
@@ -160,7 +163,19 @@ Alternatively, from `firmware/esp32_camera`, run `pio run -e esp32s3_camera` and
 For local LAN development only, set `WS_TLS=false`, `WS_PORT=8000`, `WS_BASE_PATH=""`
 and `WS_HOST` to the computer's LAN IP. `localhost` on an ESP32 refers to the ESP32.
 
-## Tests
+## Safety protocol extension
+
+New firmware announces `{"type":"hello","safety_version":1}` after WS connect.
+The server replies with `device_config`, a version and validated settings. The board
+persists thresholds in NVS and reports their version in `telemetry` every five
+seconds or on alarm changes. Old camera-only firmware can still capture normally.
+Authenticated `/control` GET/PUT and `/command` POST routes configure the demo.
+Commands are `test_alarm` (10 seconds), `silence` (60 seconds) and `resume`;
+only a matching `command_ack` marks one applied. The local FreeRTOS alarm task
+continues through camera failure and network loss. No flood hardware is included.
+The sensor data are ADC millivolts, not calibrated gas concentration or proof of fire.
+
+## Regression tests
 
 From `backend`: `python -m pytest -q`. Tests use temporary SQLite and mocked vision
 and Telegram: command delivery, request correlation, persistence, authentication,

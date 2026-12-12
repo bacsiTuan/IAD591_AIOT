@@ -1,0 +1,22 @@
+/* Device controls are scoped so the existing parking UI remains independent. */
+.device-panel { background:#fff; border:1px solid #dce6ec; border-radius:20px; padding:24px; margin:0 0 24px; }
+.device-panel-alarm { border:2px solid #cc453f; }
+.device-state { color:#a64034; font-size:.95rem; }
+.device-readings { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin:20px 0; }
+.device-readings > div { display:flex; flex-direction:column; gap:6px; padding:14px; border-radius:12px; background:#f2f7f9; min-width:0; }
+.device-readings span,.device-readings small,.device-actions > span,.device-schedule > span { color:#587284; font-size:.83rem; }
+.device-readings strong { font-size:1.05rem; }
+.device-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:16px 0; }
+.device-panel button { padding:10px 15px; border:1px solid #bfcfd9; border-radius:9px; background:#f5fafb; color:#174d55; font:inherit; cursor:pointer; }
+.device-panel button:disabled { opacity:.45; cursor:not-allowed; }
+.device-settings { border-top:1px solid #e2eaef; padding-top:16px; }
+.device-schedule { display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+.device-settings label { display:flex; flex-direction:column; gap:6px; font-size:.9rem; }
+.device-settings label.device-toggle { flex-direction:row; align-items:center; }
+.device-settings input[type=number],.device-settings select { max-width:100%; width:auto; padding:9px; border:1px solid #bfcfd9; border-radius:7px; font:inherit; background:white; }
+.device-settings input[type=number] { width:160px; }
+.device-panel summary { cursor:pointer; font-weight:600; margin:16px 0; }
+.device-thresholds { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+.device-notice { color:#175d67; }
+@media(max-width:800px) { .device-readings,.device-thresholds { grid-template-columns:repeat(2,minmax(0,1fr)); } .device-panel { padding:16px; } }
+@media(max-width:480px) { .device-thresholds { grid-template-columns:1fr; } }

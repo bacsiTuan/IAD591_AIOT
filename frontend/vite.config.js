@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
-import { cameraToken, localCameraGuard } from "./server/cameraProxy.mjs";
+import { cameraToken, localCameraGuard, CAMERA_PATH } from "./server/cameraProxy.mjs";
 
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ""), ...process.env };
@@ -13,7 +13,7 @@ export default defineConfig(({ mode }) => {
       configure: (upstream) => {
         upstream.on("proxyReq", (request, incoming) => {
           const path=incoming.url?.split("?")[0] || "";
-          if (/^\/api\/cameras\/[A-Za-z0-9_-]{1,64}\/(state|snapshot|latest\.jpg)$/.test(path)
+          if (CAMERA_PATH.test(path)
             || ["/api/parking/layout","/api/parking/layout/image.jpg","/api/parking/curbside/image.jpg"].includes(path)) request.setHeader("X-Camera-Token", token);
         });
       },

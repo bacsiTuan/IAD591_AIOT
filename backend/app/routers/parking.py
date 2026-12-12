@@ -19,6 +19,7 @@ router = APIRouter(prefix="/api/parking", tags=["parking"])
 
 # Scans must be processed one at a time so two requests can't open the same session twice.
 _scan_lock = asyncio.Lock()
+_analysis_lock = asyncio.Lock()
 
 
 def _process(slots: list[dict], raw: dict) -> ScanResult:
@@ -34,6 +35,14 @@ async def check_parking_slot(image: UploadFile = File(..., description="Photo of
 
 async def process_parking_image(data: bytes, content_type: str | None) -> CheckResponse:
     """Shared HTTP/WebSocket path: analyze, commit tracking, then notify."""
+    # Do not queue an older image behind a new automatic or manual scan.
+    if _analysis_lock.locked():
+        raise HTTPException(409, "An image is already being analyzed; wait for completion")
+    async with _analysis_lock:
+        return await _analyze_and_commit(data, content_type)
+
+
+async def _analyze_and_commit(data: bytes, content_type: str | None) -> CheckResponse:
     ctype = content_type or ""
     if ctype and not (ctype.startswith("image/") or ctype == "application/octet-stream"):
         raise HTTPException(400, f"File must be an image, got {content_type}")

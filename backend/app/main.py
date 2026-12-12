@@ -9,6 +9,7 @@ from app.config import get_settings
 from app.database import ensure_schema
 from app.routers import alerts, cameras, curbside, dashboard, layouts, parking, subscriptions
 from app.services.cameras import camera_hub
+from app.services.device_control import device_runtime
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -16,9 +17,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     ensure_schema()
+    device_runtime.start()
     try:
         yield
     finally:
+        await device_runtime.close()
         await camera_hub.close()
 
 

@@ -32,6 +32,13 @@ const send = (method, path, body) =>
   });
 
 export const api = {
+  deviceControl: (device, signal) => request(`/api/cameras/${encodeURIComponent(device)}/control`, {signal,cache:"no-store"}),
+  saveDeviceControl: (device, settings) => request(`/api/cameras/${encodeURIComponent(device)}/control`, {
+    method:"PUT", headers:{"Content-Type":"application/json","X-Camera-Action":"control"}, body:JSON.stringify(settings),
+  }),
+  deviceCommand: (device, action) => request(`/api/cameras/${encodeURIComponent(device)}/command`, {
+    method:"POST", headers:{"Content-Type":"application/json","X-Camera-Action":"command"}, body:JSON.stringify({action}),
+  }),
   curbsideImage: async (analysisId, signal) => {
     const response=await fetch(`${BASE}/api/parking/curbside/image.jpg?analysis_id=${encodeURIComponent(analysisId)}`,{signal,cache:"no-store"});
     if(!response.ok)throw new Error("Analyzed image unavailable. Refresh parking data to load the latest observation.");

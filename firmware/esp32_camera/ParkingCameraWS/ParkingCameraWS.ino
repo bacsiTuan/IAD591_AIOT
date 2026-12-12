@@ -22,6 +22,7 @@
 #endif
 
 WebSocketsClient webSocket;
+#include "DemoSafety.h"
 WiFiManager wifiManager;
 char wifiSetupName[32];
 constexpr char WIFI_SETUP_PASSWORD[] = "parking123";
@@ -33,6 +34,7 @@ String socketPath;
 String activeRequest;
 bool captureRequested = false;
 bool configured = false;
+bool cameraReady = false;
 bool socketStarted = false;
 uint32_t lastHeartbeat = 0;
 uint32_t lastServerMessage = 0;
@@ -137,6 +139,7 @@ void sendDeviceMessage(const char *type, const String &requestId) {
 
 void onSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
   if (type == WStype_DISCONNECTED) {
+    safetyRequest = "";
     activeRequest = "";
     captureRequested = false;
     Serial.printf("[%lu] WS disconnected (Wi-Fi=%d, RSSI=%d dBm)",
@@ -147,12 +150,17 @@ void onSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
     lastHeartbeat = millis();
     lastServerMessage = lastHeartbeat;
     Serial.printf("[%lu] WS connected.\n", millis());
+    if (safetyTaskReady) webSocket.sendTXT("{\"type\":\"hello\",\"safety_version\":1}");
   } else if (type == WStype_TEXT) {
     JsonDocument message;
     if (deserializeJson(message, payload, length)) return;
     lastServerMessage = millis();
     const char *kind = message["type"] | "";
-    if (strcmp(kind, "ready") == 0) {
+    if (strcmp(kind, "device_config") == 0) {
+      configureSafety(message);
+    } else if (strcmp(kind, "device_command") == 0) {
+      queueSafetyCommand(message);
+    } else if (strcmp(kind, "ready") == 0) {
       maxImageBytes = message["max_image_bytes"] | maxImageBytes;
       Serial.println("Server ready. Waiting for a capture command.");
     } else if (strcmp(kind, "capture") == 0) {
@@ -208,6 +216,10 @@ bool initCamera() {
 void captureAndSend() {
   captureRequested = false;
   sendDeviceMessage("capture_started", activeRequest);
+  if (!cameraReady) {
+    sendDeviceMessage("capture_error", activeRequest);
+    return;
+  }
   // Discard the buffered frame so the uploaded image was captured after the command.
   camera_fb_t *frame = esp_camera_fb_get();
   if (frame) esp_camera_fb_return(frame);
@@ -232,13 +244,14 @@ void captureAndSend() {
 void setup() {
   Serial.begin(115200);
   delay(500);
+  setupSafety();  // Starts before Wi-Fi/WS/camera initialization and survives their failures.
   // Keep Wi-Fi setup accessible even if the camera or server configuration is invalid.
   setupWifiPortal();
   if (!CAMERA_WS_TOKEN[0] || (WS_TLS && strlen(WS_ROOT_CA) < 100)) {
     Serial.println("Fill CAMERA_WS_TOKEN and trusted root CA in config.h first.");
     return;
   }
-  if (!initCamera()) return;
+  cameraReady = initCamera(); // Keep WS safety controls alive even if imaging cannot initialize.
   // setExtraHeaders() appends CRLF itself. A trailing CRLF here would end the
   // HTTP headers early and make the remaining User-Agent header an invalid WS frame.
   authHeaders = String("X-Camera-Token: ") + CAMERA_WS_TOKEN;
@@ -267,6 +280,7 @@ void loop() {
     socketStarted = true;
   }
   webSocket.loop();
+  if (webSocket.isConnected() && safetyTaskReady) sendSafetyTelemetry();
   if (captureRequested && webSocket.isConnected()) captureAndSend();
   if (webSocket.isConnected() && millis() - lastHeartbeat > 15000) {
     lastHeartbeat = millis();

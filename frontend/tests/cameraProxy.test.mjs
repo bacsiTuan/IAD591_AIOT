@@ -48,3 +48,15 @@ test("curbside analyzed image is read-only and needs the server token",()=>{
   assert.equal(cameraRequestError({...req,method:"POST"},true)[0],403);
   assert.equal(cameraRequestError({...req,headers:{origin:"https://example.com"}},true)[0],403);
 });
+test("device controls require allowlisted verbs, same origin and explicit action headers",()=>{
+  const base=request("/api/cameras/garage-1/control",{"x-camera-action":"control"});
+  assert.equal(cameraRequestError({...base,method:"GET"},true),null);
+  assert.equal(cameraRequestError({...base,method:"PUT"},true),null);
+  assert.equal(cameraRequestError(base,true)[0],403);
+  assert.equal(cameraRequestError({...base,method:"PUT",headers:{...base.headers,origin:"https://example.com"}},true)[0],403);
+  assert.equal(cameraRequestError({...base,method:"PUT",headers:{...base.headers,"x-camera-action":"snapshot"}},true)[0],403);
+  const command=request("/api/cameras/garage-1/command",{"x-camera-action":"command"});
+  assert.equal(cameraRequestError(command,true),null);
+  assert.equal(cameraRequestError(command,false)[0],503);
+  assert.equal(cameraRequestError({...command,method:"GET"},true)[0],403);
+});

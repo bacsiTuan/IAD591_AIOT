@@ -26,6 +26,9 @@ class CameraConnection:
     deadline: asyncio.Task | None = None
     processing_task: asyncio.Task | None = None
     ready: bool = False
+    safety_supported: bool = False
+    telemetry_task: asyncio.Task | None = None
+    last_command: dict | None = None
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def send(self, message: dict) -> None:

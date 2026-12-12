@@ -11,6 +11,28 @@ STATUS_ACTIVE = "active"
 STATUS_COMPLETED = "completed"
 
 
+class CameraControl(Base):
+    """Persistent demo controls; telemetry is stale when the camera is offline."""
+
+    __tablename__ = "camera_controls"
+    device_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[str] = mapped_column(String(32))
+    settings: Mapped[dict] = mapped_column(JSON)
+    telemetry: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    telemetry_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    notified_alarm_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    notification_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+
+class DeviceEvent(Base):
+    __tablename__ = "device_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_id: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    kind: Mapped[str] = mapped_column(String(32))
+    details: Mapped[dict] = mapped_column(JSON)
+
+
 class ParkingLayout(Base):
     """One active parking area, calibrated to a fixed camera view."""
 

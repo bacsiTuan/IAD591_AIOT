@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-const CAMERA_PATH = /^\/api\/cameras\/[A-Za-z0-9_-]{1,64}\/(state|snapshot|latest\.jpg)$/;
+export const CAMERA_PATH = /^\/api\/cameras\/[A-Za-z0-9_-]{1,64}\/(state|snapshot|latest\.jpg|control|command)$/;
 
 export function cameraRequestError(request, hasToken) {
   const path = (request.url || "").split("?")[0];
@@ -9,8 +9,7 @@ export function cameraRequestError(request, hasToken) {
   if (!path.startsWith("/api/cameras") && !layout && !curbsideImage) return null;
   const match = path.match(CAMERA_PATH);
   if (layout || curbsideImage ? !(request.method === "GET" || (request.method === "PUT" && path === "/api/parking/layout"))
-    : !match || !["GET", "POST"].includes(request.method)
-      || (request.method === "POST") !== (match[1] === "snapshot")) {
+    : !match || !( {state:["GET"],snapshot:["POST"],"latest.jpg":["GET"],control:["GET","PUT"],command:["POST"]}[match[1]] || []).includes(request.method)) {
     return [403, "This camera action is not available from the local dashboard."];
   }
   const site = request.headers["sec-fetch-site"];
@@ -27,10 +26,11 @@ export function cameraRequestError(request, hasToken) {
       return [403, "Camera requests must come from this dashboard."];
     }
   }
-  if (request.method === "POST" && request.headers["x-camera-action"] !== "snapshot") {
+  const expectedAction = match?.[1] === "command" ? "command" : match?.[1] === "control" ? "control" : "snapshot";
+  if (request.method === "POST" && request.headers["x-camera-action"] !== expectedAction) {
     return [403, "Camera action header is required."];
   }
-  if (request.method === "PUT" && request.headers["x-camera-action"] !== "layout") {
+  if (request.method === "PUT" && request.headers["x-camera-action"] !== (layout ? "layout" : "control")) {
     return [403, "Layout action header is required."];
   }
   if (!hasToken && !(layout && request.method === "GET" && path === "/api/parking/layout")) return [503, "Camera access is not configured on the local dashboard server."];
