@@ -109,6 +109,8 @@ def test_verified_ranking_reuse_is_free_and_rejects_duplicate_draws(tmp_path,mon
         reuse_new_run=ranking,max_calls=None,max_usd=None)
     result=asyncio.run(acquire(a,labels,layout(),bundle,config,fingerprints))
     assert not result['complete'] and result['incremental_study_cost_usd']==0
+    assert result['branches'][0]['scene_accuracy'] is None and result['branches'][0]['primary_attempted_images']==0
+    assert not result['paired_tests_available']
     assert result['slot_transitions']['counts']['unchanged_correct']==4
     calls=[json.loads(r) for r in (a.output/'calls.jsonl').read_text().splitlines()]
     assert len(calls)==3 and all(r['source_run_manifest_sha256'] for r in calls)

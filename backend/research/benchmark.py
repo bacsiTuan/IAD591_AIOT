@@ -84,9 +84,10 @@ def prepare_dataset(dataset,split):
     return labels,layout,hashes,pipeline
 
 def summarize(output,records,labels,models):
-    by_image={r['image']:r for r in labels};primary={};summary=[];fail_score={k:0 for k in score(labels[0],[])}
+    primary={};summary=[];primary_complete={}
     for model in models:
         all_rows=[r for r in records if r['model']==model];first={r['image']:r for r in all_rows if r['repeat']==0}
+        primary_complete[model]=all(label['image'] in first for label in labels)
         primary[model]=[bool(first.get(label['image'],{}).get('score',{}).get('scene_correct',False)) for label in labels]
         scores=[first.get(label['image'],{}).get('score') or score(label,[]) for label in labels]
         # API errors are failures, not all-empty predictions. Preserve GT denominators.
@@ -103,24 +104,26 @@ def summarize(output,records,labels,models):
             # Ignore confidence: stability means identical presence, identity and blocker presence.
             keys=[[(s['slot'],bool(s.get('occupied')),canonical(s.get('plate')),bool(s.get('blocker'))) for s in r.get('slots',[])] for r in repeats if r['status']=='ok']
             stable+=len(keys)==3 and keys[0]==keys[1]==keys[2]
-        item=dict(model=model,images=n,attempts=len(all_rows),scene_accuracy=success/n,wilson95=wilson(success,n),
-            slot_accuracy=ratio('slot_hits','slot_n'),plate_exact=ratio('plate_hits','plate_n'),cer=ratio('plate_edits','plate_chars'),
-            blocker_recall=ratio('blocker_hits','blocker_n'),false_blockers=sum(s['false_blockers'] for s in scores),
+        ready=primary_complete[model]
+        item=dict(model=model,images=n,primary_attempted_images=len(first),primary_complete=ready,attempts=len(all_rows),scene_accuracy=success/n if ready else None,wilson95=wilson(success,n) if ready else [None,None],
+            slot_accuracy=ratio('slot_hits','slot_n') if ready else None,plate_exact=ratio('plate_hits','plate_n') if ready else None,cer=ratio('plate_edits','plate_chars') if ready else None,
+            blocker_recall=ratio('blocker_hits','blocker_n') if ready else None,false_blockers=sum(s['false_blockers'] for s in scores) if ready else None,
             api_failures=sum(r['status']!='ok' for r in all_rows),latency_median=statistics.median(latencies) if latencies else None,
             latency_p90=latencies[max(0,math.ceil(.9*len(latencies))-1)] if latencies else None,
-            mean_cost_usd=mean_cost,cost_per_correct_scan_usd=mean_cost/(success/n) if mean_cost is not None and success else None,
-            cost_1440_scans_usd=1440*mean_cost if mean_cost is not None else None,three_repeat_stability=stable/n,
-            conditions={condition:{'images':sum(l['lighting']==condition for l in labels),
+            mean_cost_usd=mean_cost,cost_per_correct_scan_usd=mean_cost/(success/n) if ready and mean_cost is not None and success else None,
+            cost_1440_scans_usd=1440*mean_cost if mean_cost is not None else None,three_repeat_stability=stable/n if len(all_rows)==n*3 else None,
+            conditions={condition:{'images':sum(l['lighting']==condition for l in labels),'attempted':sum(l['lighting']==condition and l['image'] in first for l in labels),
                 'correct':sum(primary[model][i] for i,l in enumerate(labels) if l['lighting']==condition)} for condition in ['L1','L2','L3','L4']})
         summary.append(item)
+    comparison_ready=all(primary_complete.values()) and all(r['mean_cost_usd'] is not None and r['attempts']==len(labels)*3 for r in summary)
     for a in summary:
-        a['pareto']=a['mean_cost_usd'] is not None and not any(b['mean_cost_usd'] is not None and b['scene_accuracy']>=a['scene_accuracy'] and b['mean_cost_usd']<=a['mean_cost_usd'] and (b['scene_accuracy']>a['scene_accuracy'] or b['mean_cost_usd']<a['mean_cost_usd']) for b in summary)
-    pairs=[{'a':a,'b':b,**mcnemar(primary[a],primary[b])} for a,b in itertools.combinations(models,2)]
+        a['pareto']=(not any(b['scene_accuracy']>=a['scene_accuracy'] and b['mean_cost_usd']<=a['mean_cost_usd'] and (b['scene_accuracy']>a['scene_accuracy'] or b['mean_cost_usd']<a['mean_cost_usd']) for b in summary)) if comparison_ready else None
+    pairs=[{'a':a,'b':b,**mcnemar(primary[a],primary[b])} for a,b in itertools.combinations(models,2)] if all(primary_complete.values()) else []
     previous=0
     for index,pair in enumerate(sorted(pairs,key=lambda p:p['p_exact'])):
         previous=max(previous,min(1,pair['p_exact']*(len(pairs)-index)));pair['p_holm']=previous
     result={'primary':'Repeat 0 only; images are the independent units. Other repeats measure stability. Failures are incorrect, never dropped.',
-            'complete':len(records)==len(labels)*len(models)*3,'price_checked_at':'2026-12-13','price_basis':'Published Standard rates; not an invoice; no regional/long-context uplift assumed',
+            'complete':len(records)==len(labels)*len(models)*3,'paired_tests_available':all(primary_complete.values()),'price_checked_at':'2026-12-13','price_basis':'Published Standard rates; not an invoice; no regional/long-context uplift assumed',
             'models':summary,'mcnemar_exact_holm':pairs}
     (output/'metrics.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
     fields=[k for k in summary[0] if k not in ('conditions','wilson95')]
