@@ -19,7 +19,7 @@ binary có chứa token lên Git. Pin camera và kết nối WSS vẫn giữ nh�
 | Servo cửa chống ngập | Signal14, đầu Servo GND/5V/14 | Nguồn 5V đủ dòng; không lấy nguồn từ GPIO/3V3 |
 | Phao tiếp điểm khô hai dây | Một dây GPIO42, một dây GND tại đầu Ngập | Để trống chân 3,3V; hai dây không phân cực |
 | Còi TMB12A05 | GPIO40 qua mạch NPN ngoài | Còi 5V, không cấp trực tiếp từ GPIO |
-| Camera OV3660 | Giữ toàn bộ pin trong config.h | 1600x1200, JPEG Q14, XCLK 10MHz, H0/V1 |
+| Camera OV3660 | Giữ toàn bộ pin trong config.h | 2048x1536 (OV3660 max), JPEG Q14, XCLK 10MHz, H0/V1 |
 
 Không dùng MQ-135 trong firmware PCB này. GPIO21 đã trả về LCD; phải tháo dây
 điều khiển còi cũ khỏi GPIO21 trước khi nạp. GPIO40 cần lấy được ở chân/header ESP32
@@ -92,7 +92,7 @@ Ngưỡng mV cần chỉnh theo nền không khí sạch; không coi mV là ppm.
 5. Nếu dùng PlatformIO: `pio run -e esp32s3_camera`; nạp bằng
    `pio run -e esp32s3_camera -t upload --upload-port COMx`.
 6. Serial 115200: xem dòng `PCB v2.1.1 ... monitoring started`, LCD online 0x27/0x3f,
-   camera PID/UXGA, Wi-Fi connected và Server ready. LCD không phát hiện vẫn chạy các phần khác.
+   camera PID/QXGA, Wi-Fi connected và Server ready. LCD không phát hiện vẫn chạy các phần khác.
    LCD driver dành cho backpack PCF8574 phổ biến: RS=P0, RW=P1, EN=P2, BL=P3, D4..7=P4..7.
    Nếu địa chỉ/pin backpack khác, cần sửa driver theo module thực tế.
 7. Wi-Fi nhiều mạng: AP `ParkingCam-Setup-XXXXXX`, mật khẩu `parking123`, trang
@@ -204,7 +204,7 @@ File có đủ kích thước metadata và marker JPEG đầu/cuối; marker h�
 mọi pixel bên trong đều đúng. Sau cắm lại nguồn, hai ảnh baseline đã bình thường:
 lỗi gián đoạn, chưa cô lập được nguồn/cáp/sensor hay timing là nguyên nhân duy nhất.
 
-Profile camera hiện tại chụp 1600x1200 (UXGA), XCLK 10 MHz, JPEG quality
+Profile camera hiện tại chụp 2048x1536 (QXGA), XCLK 10 MHz, JPEG quality
 14 và một framebuffer `CAMERA_GRAB_WHEN_EMPTY`. Firmware in sensor PID/PSRAM lúc
 khởi động, kiểm tra marker đầu/cuối JPEG và in CRC32 trước khi gửi để đối chiếu
 với ảnh tải xuống khi cần. CRC và marker không thay thế kiểm tra chất lượng ảnh.
@@ -217,12 +217,26 @@ không coi việc sửa màu là đã đạt chất lượng đọc biển số.
 
 Tham khảo: [Espressif camera driver, framebuffer và PSRAM](https://github.com/espressif/esp32-camera#important-to-remember).
 
-Theo yêu cầu tăng độ phân giải, firmware hiện dùng `FRAMESIZE_UXGA` (1600x1200),
+Ở lượt tăng độ phân giải trước, firmware đã dùng `FRAMESIZE_UXGA` (1600x1200),
 vẫn một framebuffer PSRAM, XCLK 10 MHz và JPEG quality 14. Đã kiểm tra kích thước
 JPEG nhận trên backend là 1600x1200 và ảnh vẫn đúng chiều. Đây là tăng số pixel,
 không làm góc nhìn ống kính rộng hơn. Nếu chưa thấy đủ các ô theo chiều ngang,
 lùi/nâng camera hoặc dùng ống kính có góc phù hợp; không chuyển sang 16:9 chỉ để
 cắt bớt trên/dưới. Cố định vị trí và lấy lại ảnh tham chiếu/vẽ ô sau khi di chuyển camera.
+
+### Độ phân giải tối đa OV3660: 2048x1536
+
+Bản hiện tại dùng `FRAMESIZE_QXGA` (2048x1536, khoảng 3,15MP), mức tối đa của OV3660
+trong [bảng cảm biến Espressif](https://github.com/espressif/esp32-camera/blob/master/driver/sensor.c).
+Vẫn JPEG Q14, XCLK 10MHz, một framebuffer PSRAM WHEN_EMPTY và H0/V1. Log khởi động
+in kích thước thực tế từ trạng thái driver thay vì chuỗi kích thước ghi cố định.
+
+Đã build/nạp COM9 và kiểm tra JPEG gốc nhận qua WebSocket ngày 13/12/2026:
+2048x1536, 80034 byte, ảnh giải mã được, backend connected và config ACK.
+Ảnh lúc thử đang hướng đèn/trần, chưa kiểm tra chất lượng đọc biển số ở 3MP.
+Không chạy AI, không kích còi. Đây là thử một ảnh, chưa chứng minh độ ổn định lâu dài.
+Giữ ảnh gốc; không resize/phóng lớn phần mềm để coi là độ phân giải sensor cao hơn.
+Tăng số pixel không mở rộng góc nhìn và không thay việc chỉnh vị trí/lấy nét ống kính.
 
 ### Ảnh ngược hoặc biển số bị lật gương
 

@@ -108,7 +108,7 @@ bool initCamera() {
   // Conservative single-shot timing for this S3 carrier; keep the 4:3 aspect ratio.
   config.xclk_freq_hz = 10000000;
   config.pixel_format = PIXFORMAT_JPEG;
-  config.frame_size = FRAMESIZE_UXGA; // 1600x1200, full 4:3 image for plate detail.
+  config.frame_size = FRAMESIZE_QXGA; // 2048x1536: OV3660 native maximum, full 4:3 image.
   config.jpeg_quality = 14;
   config.fb_count = 1;
   config.fb_location = CAMERA_FB_IN_PSRAM;
@@ -135,8 +135,9 @@ bool initCamera() {
   }
   Serial.printf("Camera orientation: driver H=%d V=%d -> H=%u V=%u\n",
                 originalMirror, originalFlip, sensor->status.hmirror, sensor->status.vflip);
-  Serial.printf("Camera PID=0x%04x; XCLK=10MHz; JPEG=1600x1200 Q14; single WHEN_EMPTY buffer; PSRAM=%u bytes\n",
-                sensor ? sensor->id.PID : 0, static_cast<unsigned>(ESP.getPsramSize()));
+  Serial.printf("Camera PID=0x%04x; XCLK=10MHz; JPEG=%ux%u Q14; single WHEN_EMPTY buffer; PSRAM=%u bytes\n",
+                sensor->id.PID, resolution[sensor->status.framesize].width, resolution[sensor->status.framesize].height,
+                static_cast<unsigned>(ESP.getPsramSize()));
   delay(250); // Allow the sensor's initial exposure/white-balance configuration to settle.
   return true;
 }

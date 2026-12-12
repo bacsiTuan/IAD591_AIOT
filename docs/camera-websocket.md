@@ -110,6 +110,9 @@ all four slots. Separate garages would require extending the data model and prom
 ## ESP32-S3 N16R8 setup
 
 Source: `firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino`.
+The OV3660 demo currently requests its maximum QXGA 2048x1536 JPEG, Q14,
+10MHz XCLK, one PSRAM WHEN_EMPTY framebuffer. The source JPEG was verified
+at 2048x1536 after upload; this does not guarantee plate readability or lens focus.
 
 1. Copy `config.example.h` to `config.h` in the sketch folder. Fill in
    `CAMERA_WS_TOKEN`. The production host, port 443 and `/ai-iot` prefix are prefilled.
