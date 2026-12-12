@@ -24,6 +24,10 @@ export function historyDuration(minutes) {
 export function historyVisitType(visit) {
   return visit.subscribed ? "Monthly pass" : visit.is_parked ? "Visitor parking" : "Short stop";
 }
+export function historyTimingIssue(visit) {
+  const entered=historyDate(visit.entered_at),exited=historyDate(visit.exited_at);
+  return Boolean(entered && exited && exited<entered);
+}
 export function historyMoney(value) {
   return value == null ? "—" : new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(value);
 }

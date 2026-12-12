@@ -78,3 +78,11 @@ test("mobile visit cards fit the viewport and expose full details",async({page})
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:".tmp/history-mobile.png",fullPage:true});
 });
+test("old inconsistent timestamps show a warning and do not claim a valid duration",async({page})=>{
+  await mock(page,{rows:[visit(1,{exited_at:"2026-12-12T14:35:00Z",duration_minutes:0})]});
+  await page.goto("/history");
+  await expect(page.locator(".history-visit-row")).toContainText("Check timestamps");
+  await expect(page.locator(".history-duration")).toHaveText("—");
+  await page.getByRole("button",{name:"View details for visit 1",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Details for visit 1"})).toContainText("duration cannot be verified");
+});

@@ -61,6 +61,7 @@
 .history-empty h3 { color:#34566b; font-size:17px; margin:0 0 10px; }.history-empty p { font-size:13px; }.history-empty button { margin-top:10px; }
 .history-error,.history-info { margin:16px 25px; padding:12px 14px; border-radius:8px; font-size:12px; line-height:1.7; }.history-error { background:#fff0ee; color:#9a4034; }.history-info { background:#eef6ff; color:#456a8a; }
 .history-footnotes { padding:14px 2px 0; color:#728799; font-size:11px; line-height:1.7; }.history-footnotes p { margin:0 0 8px; }.history-footnotes summary { cursor:pointer; width:fit-content; }.history-footnotes details p { max-width:900px; margin-top:8px; }
+.history-page .history-time-warning { color:#965214; font-size:12px; line-height:1.6; }
 .history-sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 @media(max-width:1150px) { .history-detail-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } .history-stats > div { padding:17px; } }
 @media(max-width:850px) {

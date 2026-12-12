@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api.js";
-import { historyDuration, historyMoney, historyTimestamp, historyVisitType } from "../historyView.mjs";
+import { historyDuration, historyMoney, historyTimestamp, historyTimingIssue, historyVisitType } from "../historyView.mjs";
 import "./History.css";
 
 const EMPTY_FILTERS={status:"all",pass_type:"all",date_from:"",date_to:""};
@@ -15,6 +15,7 @@ function Timestamp({value,empty="—"}) {
 
 function VisitDetails({visit}) {
   const active=visit.status==="active";
+  const timingIssue=historyTimingIssue(visit);
   return <section className="history-visit-detail" aria-label={`Details for visit ${visit.id}`}>
     <div className="history-detail-heading"><div><span className="history-kicker">VISIT #{visit.id}</span><h3>{visit.plate}</h3></div><span className={`history-status ${active?"is-active":"is-closed"}`}>{active?"Active visit":"Closed visit"}</span></div>
     <dl className="history-detail-grid">
@@ -22,7 +23,7 @@ function VisitDetails({visit}) {
       <div><dt>Last detected</dt><dd><Timestamp value={visit.last_seen_at}/></dd></div>
       <div><dt>Exit recorded</dt><dd><Timestamp value={visit.exited_at} empty={active?"Not closed yet":"Not available"}/></dd></div>
       <div><dt>Parking space</dt><dd>{visit.space_name || `Space ${visit.slot}`}<small>Space ID {visit.slot} · current layout name</small></dd></div>
-      <div><dt>Duration</dt><dd>{historyDuration(visit.duration_minutes)}<small>{active?"Elapsed at the latest refresh":"Recorded visit duration"}</small></dd></div>
+      <div><dt>Duration</dt><dd>{timingIssue?"Not available":historyDuration(visit.duration_minutes)}<small>{timingIssue?"Recorded exit is earlier than first detection":active?"Elapsed at the latest refresh":"Recorded visit duration"}</small></dd></div>
       <div><dt>Pass / stay type</dt><dd>{historyVisitType(visit)}<small>{visit.subscribed?"Monthly pass applies to this visit":visit.is_parked?"Visitor tariff applies":"Short stay; no fee under the demo tariff"}</small></dd></div>
       <div><dt>{active?"Current fee estimate":"Calculated final fee"}</dt><dd>{historyMoney(visit.amount)}<small>{active?"May change before the visit closes":"Payment collection is not recorded"}</small></dd></div>
       <div><dt>How the visit closed</dt><dd>{active?"Still active":visit.released_manually?"Closed by an operator":"Not seen in the next analysis"}</dd></div>
@@ -30,6 +31,7 @@ function VisitDetails({visit}) {
       <div><dt>Last analysis ID</dt><dd>{visit.last_snapshot_id!=null?`#${visit.last_snapshot_id}`:"Not available"}</dd></div>
       {visit.released_manually && <div className="history-release-reason"><dt>Operator's reason</dt><dd>{visit.release_reason || "No reason provided"}</dd></div>}
     </dl>
+    {timingIssue && <p className="history-time-warning">Check timestamps: this stored record has an exit before first detection. Original timestamps and recorded fee are preserved; duration cannot be verified.</p>}
     <p className="history-detail-note">Times come from camera analyses. Arrival and departure may occur between scans. An active visit reflects the last recognized plate reading.</p>
   </section>;
 }
@@ -104,13 +106,13 @@ export default function History() {
       {data && data.items.length>0 && <div className="history-table-scroll table-scroll"><table className="history-table">
         <thead><tr><th scope="col">Vehicle / visit</th><th scope="col">Space</th><th scope="col">First detected</th><th scope="col">Exit recorded</th><th scope="col">Duration</th><th scope="col">Status / type</th><th scope="col">Fee · USD</th><th scope="col"><span className="history-sr-only">Details</span></th></tr></thead>
         <tbody>{data.items.map(visit=>{
-          const active=visit.status==="active",open=expanded===visit.id;
+          const active=visit.status==="active",open=expanded===visit.id,timingIssue=historyTimingIssue(visit);
           return <Fragment key={visit.id}><tr className={`history-visit-row ${open?"is-expanded":""}`}>
             <td data-label="Vehicle / visit"><Link className="history-plate-text" to={`/history/${encodeURIComponent(visit.plate)}`} onClick={()=>{setQuery("");setOffset(0);setExpanded(null);}}>{visit.plate}</Link><small>Visit #{visit.id}</small></td>
             <td data-label="Space"><strong>{visit.space_name || `Space ${visit.slot}`}</strong><small>Space ID {visit.slot}</small></td>
             <td data-label="First detected"><Timestamp value={visit.entered_at}/></td>
             <td data-label="Exit recorded">{active?<><strong className="history-muted">Not closed yet</strong><small>Last seen {historyTimestamp(visit.last_seen_at).clock}</small></>:<><Timestamp value={visit.exited_at}/>{visit.released_manually && <span className="history-manual">Operator closed</span>}</>}</td>
-            <td data-label="Duration"><strong className="history-duration">{historyDuration(visit.duration_minutes)}</strong>{active && <small>Elapsed</small>}</td>
+            <td data-label="Duration"><strong className="history-duration">{timingIssue?"—":historyDuration(visit.duration_minutes)}</strong>{timingIssue?<small className="history-time-warning">Check timestamps</small>:active && <small>Elapsed</small>}</td>
             <td data-label="Status / type"><span className={`history-status ${active?"is-active":"is-closed"}`}>{active?"Active":"Closed"}</span><small className={visit.subscribed?"history-monthly":""}>{historyVisitType(visit)}</small></td>
             <td data-label="Fee · USD"><strong className="history-fee">{historyMoney(visit.amount)}</strong><small>{active?"Estimate":"Final fee"}</small></td>
             <td data-label="Details"><button className="history-detail-button" aria-expanded={open} aria-controls={`history-detail-${visit.id}`} aria-label={`${open?"Hide":"View"} details for visit ${visit.id}`} onClick={()=>setExpanded(open?null:visit.id)}>{open?"Close":"Details"}<span aria-hidden="true">{open?" −":" +"}</span></button></td>

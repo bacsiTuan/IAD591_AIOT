@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {historyDate,historyTimestamp,historyDuration,historyMoney,historyVisitType} from "../src/historyView.mjs";
+import {historyDate,historyTimestamp,historyDuration,historyMoney,historyTimingIssue,historyVisitType} from "../src/historyView.mjs";
 
 test("UTC and legacy server timestamps show the correct Vietnam date across midnight",()=>{
   assert.deepEqual(historyTimestamp("2026-12-12T21:34:02Z"),historyTimestamp("2026-12-12T21:34:02"));
@@ -11,6 +11,11 @@ test("UTC and legacy server timestamps show the correct Vietnam date across midn
 test("missing and invalid dates remain unknown",()=>{
   assert.equal(historyDate(null),null);assert.equal(historyDate("invalid"),null);
   assert.equal(historyTimestamp(null).clock,"—");
+});
+test("an exit before entry is flagged without treating an active visit as corrupt",()=>{
+  assert.equal(historyTimingIssue({entered_at:"2026-12-12T17:22:38Z",exited_at:"2026-12-12T10:23:15Z"}),true);
+  assert.equal(historyTimingIssue({entered_at:"2026-12-12T17:22:38Z",exited_at:null}),false);
+  assert.equal(historyTimingIssue({entered_at:"2026-12-12T17:22:38Z",exited_at:"2026-12-12T17:23:15Z"}),false);
 });
 test("sub-minute and long visit durations do not lose days or invent a value",()=>{
   assert.equal(historyDuration(0),"<1 min");assert.equal(historyDuration(61),"1h 1m");
