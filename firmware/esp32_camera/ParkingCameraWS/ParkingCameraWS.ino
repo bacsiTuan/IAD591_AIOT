@@ -207,10 +207,10 @@ bool initCamera() {
   config.pin_vsync = CAM_VSYNC; config.pin_href = CAM_HREF;
   config.pin_sccb_sda = CAM_SDA; config.pin_sccb_scl = CAM_SCL;
   config.pin_pwdn = CAM_PWDN; config.pin_reset = CAM_RESET;
-  // Conservative single-shot timing for this S3 carrier; preserve the 4:3 layout image size.
+  // Conservative single-shot timing for this S3 carrier; keep the 4:3 aspect ratio.
   config.xclk_freq_hz = 10000000;
   config.pixel_format = PIXFORMAT_JPEG;
-  config.frame_size = FRAMESIZE_SVGA;
+  config.frame_size = FRAMESIZE_UXGA; // 1600x1200, full 4:3 image for plate detail.
   config.jpeg_quality = 14;
   config.fb_count = 1;
   config.fb_location = CAMERA_FB_IN_PSRAM;
@@ -237,7 +237,7 @@ bool initCamera() {
   }
   Serial.printf("Camera orientation: driver H=%d V=%d -> H=%u V=%u\n",
                 originalMirror, originalFlip, sensor->status.hmirror, sensor->status.vflip);
-  Serial.printf("Camera PID=0x%04x; XCLK=10MHz; JPEG=800x600 Q14; single WHEN_EMPTY buffer; PSRAM=%u bytes\n",
+  Serial.printf("Camera PID=0x%04x; XCLK=10MHz; JPEG=1600x1200 Q14; single WHEN_EMPTY buffer; PSRAM=%u bytes\n",
                 sensor ? sensor->id.PID : 0, static_cast<unsigned>(ESP.getPsramSize()));
   delay(250); // Allow the sensor's initial exposure/white-balance configuration to settle.
   return true;

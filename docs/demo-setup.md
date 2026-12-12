@@ -143,18 +143,25 @@ File có đủ kích thước metadata và marker JPEG đầu/cuối; marker h�
 mọi pixel bên trong đều đúng. Sau cắm lại nguồn, hai ảnh baseline đã bình thường:
 lỗi gián đoạn, chưa cô lập được nguồn/cáp/sensor hay timing là nguyên nhân duy nhất.
 
-Profile camera hiện tại giữ 800x600, giảm XCLK từ 20 MHz xuống 10 MHz, JPEG quality
+Profile camera hiện tại chụp 1600x1200 (UXGA), XCLK 10 MHz, JPEG quality
 14 và một framebuffer `CAMERA_GRAB_WHEN_EMPTY`. Firmware in sensor PID/PSRAM lúc
 khởi động, kiểm tra marker đầu/cuối JPEG và in CRC32 trước khi gửi để đối chiếu
 với ảnh tải xuống khi cần. CRC và marker không thay thế kiểm tra chất lượng ảnh.
 
-Ba ảnh nhận thành công sau thay đổi không có mảng xanh/đen; có một lượt ngắt WS
+Ở lượt kiểm tra profile 800x600 trước đó, ba ảnh nhận thành công không có mảng xanh/đen; có một lượt ngắt WS
 trong quá trình thử rồi tự reconnect. Đây là kiểm tra bench ngắn, chưa chứng minh
 hết lỗi dài hạn. Giữ nguồn USB ổn định; nếu lỗi trở lại, tắt nguồn trước khi kiểm tra
 cáp FFC/đầu nối và thử lại nguồn/cáp. Ảnh mờ hoặc rung cần xử lý vị trí camera/lấy nét,
 không coi việc sửa màu là đã đạt chất lượng đọc biển số.
 
 Tham khảo: [Espressif camera driver, framebuffer và PSRAM](https://github.com/espressif/esp32-camera#important-to-remember).
+
+Theo yêu cầu tăng độ phân giải, firmware hiện dùng `FRAMESIZE_UXGA` (1600x1200),
+vẫn một framebuffer PSRAM, XCLK 10 MHz và JPEG quality 14. Đã kiểm tra kích thước
+JPEG nhận trên backend là 1600x1200 và ảnh vẫn đúng chiều. Đây là tăng số pixel,
+không làm góc nhìn ống kính rộng hơn. Nếu chưa thấy đủ các ô theo chiều ngang,
+lùi/nâng camera hoặc dùng ống kính có góc phù hợp; không chuyển sang 16:9 chỉ để
+cắt bớt trên/dưới. Cố định vị trí và lấy lại ảnh tham chiếu/vẽ ô sau khi di chuyển camera.
 
 ### Ảnh ngược hoặc biển số bị lật gương
 
