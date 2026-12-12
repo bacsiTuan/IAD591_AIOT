@@ -2,7 +2,7 @@
 
 Firmware: [ParkingCameraWS.ino](../firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino).
 Giữ tất cả file `.h` cùng thư mục sketch, nhất là `BoardHardware.h`, `DemoSafety.h`,
-`SafetyLogic.h` và `config.h` riêng đang dùng. Không đưa token, mật khẩu hoặc firmware
+`SafetyLogic.h`, `MultiWifi.h`, `MultiWifiPolicy.h`, `WifiProfiles.h` và `config.h` riêng đang dùng. Không đưa token, mật khẩu hoặc firmware
 binary có chứa token lên Git. Pin camera và kết nối WSS vẫn giữ như bản đã chạy.
 
 ## Pin đúng theo PCB đã hàn
@@ -95,9 +95,18 @@ Ngưỡng mV cần chỉnh theo nền không khí sạch; không coi mV là ppm.
    camera PID/UXGA, Wi-Fi connected và Server ready. LCD không phát hiện vẫn chạy các phần khác.
    LCD driver dành cho backpack PCF8574 phổ biến: RS=P0, RW=P1, EN=P2, BL=P3, D4..7=P4..7.
    Nếu địa chỉ/pin backpack khác, cần sửa driver theo module thực tế.
-7. Wi-Fi như trước: AP `ParkingCam-Setup-XXXXXX`, mật khẩu `parking123`, trang
-   `http://192.168.4.1`. Giữ BOOT 3 giây khi đang chạy để đổi mạng. Khi offline 30 giây,
-   mở portal; Save mạng hoặc restart để thử lại mạng cũ. Không có vòng reconnect tranh portal.
+7. Wi-Fi nhiều mạng: AP `ParkingCam-Setup-XXXXXX`, mật khẩu `parking123`, trang
+   `http://192.168.4.1`. Giữ BOOT 3 giây khi đang chạy để thêm/đổi mạng. **Configure WiFi**
+   thêm một mạng, không xóa mạng khác; cùng SSID thì cập nhật mật khẩu. Tối đa 5 mạng.
+   Mạng SDK cũ được nhập lại vào danh sách lúc nâng cấp. Tên mạng hiện trên trang chủ Setup.
+   Khi mất mạng, quét bất đồng bộ, thử mạng đã lưu đang thấy sóng, 15 giây mỗi lượt.
+   Ưu tiên mạng kết nối thành công gần nhất, nếu mất/không kết nối được sẽ thử mạng khác.
+   Không chuyển qua lại khi mạng hiện tại vẫn kết nối tốt. Chỉ Wi-Fi 2,4GHz thông thường;
+   không hỗ trợ SSID ẩn, đăng nhập enterprise hoặc chuyển mạng chỉ vì mất Internet.
+   Khi offline khoảng 30 giây và đã hết lượt thử, mở Setup. Setup mở bằng BOOT giữ nguyên
+   tới Save/Exit. Setup tự động không có máy nối vào sẽ đóng sau 90 giây, thử mạng lại.
+   Khi có người đang cấu hình, tạm dừng thử mạng để tránh lỗi STA busy.
+   Nhập đủ mật khẩu mỗi lần Save; để trống nghĩa là mạng mở, không giữ mật khẩu cũ.
 8. Mở web local, tab **Devices** (`/devices`). Kiểm tra ADC/nhiệt độ, phao, LCD và gate.
    Mở **Sensor thresholds & warm-up** để chỉnh ngưỡng, chiều phao, góc và thời gian servo.
    Cấu hình lưu backend và NVS; chờ config version được ACK. Firmware cũ chưa nhận được
@@ -105,6 +114,19 @@ Ngưỡng mV cần chỉnh theo nền không khí sạch; không coi mV là ppm.
 9. Đầu tiên tháo liên kết cơ khí servo để chỉnh góc: mặc định đóng 10°, nâng 100°,
    xung 500–2500us/50Hz. Góc tăng không nhất thiết là nâng với cơ cấu của anh; có thể đổi ngược.
    Thay góc có thể quay servo ngay. Lắp lại sau khi kiểm tra không chạm hành trình/cản cơ khí.
+
+### Lưu P305 và iphonetun
+
+Bản nạp local có preset iphonetun trong `wifi-private.h` được Git bỏ qua. Header này
+không có trong gói ZIP public. NVS giữ mạng đã thêm, kể cả khi nạp lại firmware mà
+không xóa toàn bộ flash. Để thêm P305 mà giữ iphonetun:
+
+1. Giữ BOOT 3 giây khi ESP đang chạy.
+2. Nối `ParkingCam-Setup-XXXXXX`, mở `http://192.168.4.1`.
+3. Configure WiFi, chọn đúng **P305 (2,4GHz)**, nhập mật khẩu và Save.
+4. Kiểm tra kết nối/Server ready; lần sau khi chỉ có iphonetun, ESP tự thử mạng đã lưu.
+5. Không bật Erase All Flash khi nạp nếu muốn giữ danh sách NVS. File preset riêng không
+   ghi đè mật khẩu cùng SSID đã được anh cập nhật qua Setup.
 
 LCD16x2 dùng chữ không dấu: PARKING MONITOR, MQ2 WARMUP, TEMP SENSOR ERR,
 FIRE ALERT, FLOOD ALERT, FIRE + FLOOD và TEST. Dòng dưới luân phiên nhiệt độ/MQ-2
@@ -206,6 +228,8 @@ Thay đổi hướng ảnh không tự thay tọa độ các vùng đã lưu. Ch
 ## Kiểm tra phần mềm của bản PCB
 
 - PlatformIO ESP32-S3 Arduino core 2.0.17: biên dịch firmware đầy đủ.
+- 11 assertion chính sách Wi-Fi: chọn mạng đã lưu, thử mạng khác sau lỗi, không thử AP lạ,
+  bảo vệ Setup manual/client/Save, tự thử lại khi Setup fallback hết 90s và timer rollover.
 - 8 nhóm assertion C++: warm-up/OR/hysteresis, lỗi nhiệt, phao/debounce, startup ướt,
   báo đồng thời, chốt cửa/reset, test/mute, rollover và lỗi PWM/calibration.
 - Backend: 127 test với SQLite tạm và AI/Telegram giả lập.

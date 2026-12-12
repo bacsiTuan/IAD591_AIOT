@@ -122,7 +122,8 @@ Source: `firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino`.
    **16M Flash (3MB APP/9.9MB FATFS)**, PSRAM **OPI PSRAM**, USB Mode **Hardware CDC
    and JTAG**, **USB CDC On Boot: Enabled**, Upload Mode **UART0 / Hardware CDC**,
    Upload Speed **115200** for initial bring-up. Install **WebSockets by Markus Sattler**
-   and **ArduinoJson 7**, plus **WiFiManager by tzapu** (2.0.17) from Library Manager.
+   and **ArduinoJson 7**, plus **WiFiManager by tzapu** (2.0.17), **OneWire** and
+   **DallasTemperature** from Library Manager.
    Upload and open Serial Monitor at 115200.
 4. The pin map matches the ESP32-S3-EYE reference used by the earlier test sketch.
    N16R8 specifies flash/PSRAM, not camera wiring: keep the pin map from your working
@@ -131,19 +132,19 @@ Source: `firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino`.
 5. On first boot, connect your phone/laptop to **ParkingCam-Setup-XXXXXX**, password
    **parking123**. Open **http://192.168.4.1** if the setup page does not open by itself.
    Choose **Configure WiFi**, select a 2.4 GHz router with Internet, enter its password
-   and save. Credentials are stored on the ESP32 and reused after restart. The setup
+   and save. Up to five profiles are stored in ESP32 NVS and reused after restart.
+   Saving adds a profile; saving the same SSID updates only its password. The setup
    AP closes after a successful save/connect. Accept staying connected to the setup
    AP even if the phone says it has no Internet.
 6. To change networks, hold **BOOT (GPIO0) for 3 seconds while the sketch is running**,
    then release and reconnect to the setup AP. Do not hold BOOT across reset/power-on:
    that selects the chip's firmware download mode instead. The board also opens the
-   portal on startup if the saved network fails, or after 30 seconds offline during
-   operation. A successful connection closes an automatic fallback portal. Opening
-   setup does not erase the saved credentials; saving a network replaces them.
-   The driver retries a lost connection until the 30-second setup fallback starts.
-   Once Setup is open, it owns Wi-Fi exclusively: save the same/new network there,
-   or restart the board to retry the stored network. No background reconnect loop
-   runs inside the portal, so a new password can be applied without STA-busy errors.
+   fallback portal after about 30 seconds offline (after any current connection attempt).
+   BOOT opens manual setup indefinitely. Manual setup and an automatic portal with
+   a connected client stay open until Save/Exit; an idle automatic portal closes
+   after 90 seconds and resumes trying saved networks. No station retries run while
+   the portal owns Wi-Fi, avoiding the old STA-busy configuration failure.
+   The home page lists saved SSIDs without displaying their passwords.
 7. Wait for `Server ready`, then call the POST trigger. Check Serial Monitor and the
    normal web dashboard. Capture starts only for a `capture` command, not arbitrary
    incoming status or heartbeat messages.
@@ -154,6 +155,22 @@ for Wi-Fi setup even if camera initialization fails. Changing Wi-Fi may interrup
 the current socket; the camera reconnects automatically. The setup page changes
 router credentials only; server token and trusted CA stay in the ignored `config.h`.
 Legacy `WIFI_SSID` / `WIFI_PASSWORD` constants in an older `config.h` are no longer used.
+
+`MultiWifi.h` asynchronously scans visible networks, prefers the last successful
+saved SSID and then tries visible saved alternatives, with a 15-second connection
+timeout per profile. It never joins an unknown AP and does not switch away from a
+working network just because another one is stronger. Only advertised 2.4 GHz
+WPA/WPA2 Personal or open networks are covered; hidden SSIDs/enterprise login and
+Internet reachability checks are not implemented. A router with no Internet may
+remain connected until Wi-Fi itself fails.
+
+The previous SDK Wi-Fi profile is imported once into `parking-wifi` NVS, preserving
+existing credentials. Private presets may be added in the ignored `wifi-private.h`
+using `wifi-private.example.h`; existing NVS password updates take priority. Never
+commit the private header or firmware binaries containing its credentials. A blank
+password submitted on Setup means an open network, not reuse of the old password.
+At five profiles, an additional new one is not persisted; update an existing SSID
+instead. Automatic retries use RAM settings to avoid rewriting SDK flash each time.
 
 If the device receives `ready` and immediately disconnects with close code 1002
 (`invalid opcode`), check the string passed to `setExtraHeaders()`: do not append

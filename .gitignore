@@ -16,3 +16,4 @@ dist/
 .playwright-mcp/
 .pio/
 firmware/esp32_camera/ParkingCameraWS/config.h
+firmware/esp32_camera/ParkingCameraWS/wifi-private.h

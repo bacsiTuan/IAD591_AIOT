@@ -23,12 +23,6 @@
 
 WebSocketsClient webSocket;
 #include "DemoSafety.h"
-WiFiManager wifiManager;
-char wifiSetupName[32];
-constexpr char WIFI_SETUP_PASSWORD[] = "parking123";
-constexpr uint8_t WIFI_SETUP_BUTTON = 0;  // BOOT on the ESP32-S3 carrier.
-constexpr uint32_t WIFI_SETUP_HOLD_MS = 3000;
-constexpr uint32_t WIFI_FALLBACK_MS = 30000;
 String authHeaders;
 String socketPath;
 String activeRequest;
@@ -38,104 +32,8 @@ bool cameraReady = false;
 bool socketStarted = false;
 uint32_t lastHeartbeat = 0;
 uint32_t lastServerMessage = 0;
-uint32_t wifiDisconnectedAt = 0;
-uint32_t wifiButtonPressedAt = 0;
-bool wifiWasConnected = false;
-bool wifiButtonPressed = false;
-bool wifiButtonHandled = false;
-bool manualWifiPortal = false;
 size_t maxImageBytes = 10U * 1024U * 1024U;
-
-void printWifiPortal(WiFiManager *) {
-  Serial.printf("Wi-Fi setup AP: %s | Password: %s\n", wifiSetupName, WIFI_SETUP_PASSWORD);
-  Serial.println("Connect a phone/laptop, then open http://192.168.4.1 and choose Configure WiFi.");
-}
-
-void openWifiPortal(bool manually) {
-  if (wifiManager.getConfigPortalActive()) return;
-  manualWifiPortal = manually;
-  // A pending STA attempt prevents esp_wifi_set_config() from accepting new credentials.
-  // Keep the portal as the sole connection owner until a save succeeds.
-  WiFi.setAutoReconnect(false);
-  WiFi.disconnect(false, false); // Preserve the saved network in NVS.
-  delay(200);
-  wifiManager.startConfigPortal(wifiSetupName, WIFI_SETUP_PASSWORD);
-}
-
-void prepareWifiSave() {
-  // Called before WiFiManager processes the new form credentials. Stop the old
-  // attempt first; never print the submitted SSID password.
-  WiFi.setAutoReconnect(false);
-  WiFi.disconnect(false, false);
-  delay(200);
-  Serial.println("Applying Wi-Fi settings; old connection attempt stopped.");
-}
-
-void setupWifiPortal() {
-  pinMode(WIFI_SETUP_BUTTON, INPUT_PULLUP);
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
-  WiFi.setAutoReconnect(false);
-  snprintf(wifiSetupName, sizeof(wifiSetupName), "ParkingCam-Setup-%06X",
-           static_cast<unsigned>(ESP.getEfuseMac() & 0xFFFFFF));
-  wifiManager.setDebugOutput(false);  // Do not log saved router credentials.
-  wifiManager.setTitle("Parking Camera Wi-Fi");
-  wifiManager.setConfigPortalBlocking(false);
-  wifiManager.setConfigPortalTimeout(0);  // Stay available until configured.
-  wifiManager.setConnectTimeout(15);
-  wifiManager.setSaveConnectTimeout(15);
-  wifiManager.setCleanConnect(true);
-  wifiManager.setPreSaveConfigCallback(prepareWifiSave);
-  wifiManager.setAPCallback(printWifiPortal);
-  Serial.println("Trying saved Wi-Fi. Hold BOOT for 3 seconds while running to change networks.");
-  // Connects with NVS credentials, or opens a nonblocking AP portal on failure.
-  wifiManager.autoConnect(wifiSetupName, WIFI_SETUP_PASSWORD);
-  wifiDisconnectedAt = millis();
-}
-
-void processWifiPortal() {
-  const uint32_t now = millis();
-  if (digitalRead(WIFI_SETUP_BUTTON) == LOW) {
-    if (!wifiButtonPressed) {
-      wifiButtonPressed = true;
-      wifiButtonPressedAt = now;
-    }
-    if (!wifiButtonHandled && now - wifiButtonPressedAt >= WIFI_SETUP_HOLD_MS) {
-      wifiButtonHandled = true;
-      openWifiPortal(true);
-    }
-  } else {
-    wifiButtonPressed = false;
-    wifiButtonHandled = false;
-  }
-  wifiManager.process();  // Serve DNS/HTTP while the main application keeps running.
-  if (!wifiManager.getConfigPortalActive()) manualWifiPortal = false;
-
-  if (WiFi.status() == WL_CONNECTED) {
-    if (!wifiWasConnected) {
-      if (wifiManager.getConfigPortalActive() && !manualWifiPortal) wifiManager.stopConfigPortal();
-      Serial.print("Wi-Fi connected. IP: "); Serial.println(WiFi.localIP());
-      WiFi.setSleep(false);
-      WiFi.setAutoReconnect(true); // Driver recovery only after a successful connection.
-      if (WS_TLS) configTime(0, 0, "pool.ntp.org", "time.google.com");
-    }
-    wifiWasConnected = true;
-    wifiDisconnectedAt = now;
-    return;
-  }
-  if (wifiWasConnected) {
-    wifiWasConnected = false;
-    wifiDisconnectedAt = now;
-    if (socketStarted) webSocket.disconnect();
-    Serial.println("Wi-Fi lost. Retrying; setup AP opens after 30 seconds offline.");
-  }
-  if (!wifiManager.getConfigPortalActive() && now - wifiDisconnectedAt >= WIFI_FALLBACK_MS) {
-    openWifiPortal(false);
-  }
-  // Do not enable STA or call reconnect() while the configuration portal is open.
-  // AP client count can briefly be zero during Save; it is not a safe idle signal.
-  // WiFiManager alone applies a saved form, keeping the setup AP responsive.
-}
+#include "MultiWifi.h"
 
 void sendDeviceMessage(const char *type, const String &requestId) {
   JsonDocument message;
