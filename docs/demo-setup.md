@@ -1,5 +1,49 @@
 # Demo đầy đủ trên PCB ESP32-S3-CAM v2.1.1
 
+## Cảnh báo Telegram, không dùng còi/LCD
+
+Cấu hình hiện tại đặt `LOCAL_BUZZER_ENABLED=false` và `LOCAL_LCD_ENABLED=false`
+trong `BoardHardware.h`. Rút module còi và LCD khỏi mạch; firmware không chạy task
+LCD, không khởi tạo bus LCD và để GPIO40 làm input, không phát tín hiệu điều khiển còi.
+MQ-2, DS18B20, nước GPIO42, servo và camera vẫn hoạt động theo logic đã cấu hình.
+
+Cháy: MQ-2 vượt ngưỡng sau warm-up hoặc DS18B20 vượt ngưỡng, có hold/hysteresis.
+Ngập: tín hiệu GPIO42 khớp cực tính ướt và qua debounce. Thiết bị gửi telemetry qua
+WSS; backend gửi Telegram một lần cho mỗi alarm_id, chống lặp qua reconnect và
+thử gửi lại sau ít nhất 30 giây nếu Telegram lỗi trong khi cảnh báo còn hoạt động.
+Mất Wi-Fi/backend thì không gửi được Telegram; không có còi dự phòng trong cấu hình này.
+
+Trang Devices có `Test fire · Telegram` và `Test flood · Telegram + gate` khi backend
+và firmware xác nhận các cờ output đã tắt. Hai tin thử ghi rõ FIRE/FLOOD simulated,
+không giả làm sự kiện cảm biến thật. Thử ngập vẫn ra lệnh nâng servo; trạng thái cửa
+chỉ là ước tính theo thời gian, không có công tắc hành trình. Sự kiện hết cảnh báo
+được lưu trong lịch sử/web; luồng hiện tại không gửi thêm tin Telegram xác nhận an toàn.
+
+Backend thêm `supports_output_flags` vào ready để firmware biết có thể gửi các
+trường `lcd_enabled`/`buzzer_enabled`. Firmware vẫn dùng được với backend cũ, nhưng
+chỉ backend mới mới hiển thị chính xác hai output bị tắt. Không thay token hay Wi-Fi.
+
+## Cập nhật thử cảm biến nước đỏ, 13/12/2026
+
+Thiết bị hiện nạp `WATER_RED_DIRECT_DEMO=true` trong `BoardHardware.h`: cảm biến đỏ
+S/+/- cấp 3,3V, S vào GPIO42, GND chung. GPIO42 dùng `INPUT` không kéo lên nội bộ;
+đã đặt `float_wet_level=1` trên backend và thiết bị đã xác nhận cấu hình. Tên trường
+`float_*` và hardware profile được giữ để tương thích API v2; web hiển thị Water input.
+Đây là phép thử digital, không phải đọc ADC hoặc đo số centimet nước.
+
+Kết quả thử thật có người xác nhận: **khô = 0; nhúng nửa phần vạch đồng = 0**.
+Không có chuyển trạng thái Wet, báo ngập hoặc lệnh nâng cửa trong lượt ướt.
+Đầu nối S→42, +→3,3V, −→GND đã được người thực hiện xác nhận.
+Vì vậy **chưa đạt kiểm tra cảm biến ngập tự động**. Không dùng lượt nạp thành công
+hoặc Dry trên giao diện để khẳng định cảm biến đã hoạt động đúng khi nhúng nước.
+Muốn giữ GPIO42 cần bộ so sánh ngưỡng với đầu ra digital tương thích 3,3V, hoặc dùng
+lại phao tiếp điểm. Bo LV/HV của LCD chỉ chuyển mức điện áp.
+
+Khi quay về phao hai dây: đặt `WATER_RED_DIRECT_DEMO=false`, biên dịch/nạp lại để bật
+`INPUT_PULLUP`, rồi đặt cực tính ngập trên web theo chiều đóng/mở của phao và test lại.
+Các mục hướng dẫn phao ở dưới áp dụng cho cấu hình phao/comparator, không chứng minh
+cảm biến đỏ nối trực tiếp đã đạt.
+
 Firmware: [ParkingCameraWS.ino](../firmware/esp32_camera/ParkingCameraWS/ParkingCameraWS.ino).
 Giữ tất cả file `.h` cùng thư mục sketch, nhất là `BoardHardware.h`, `DemoSafety.h`,
 `SafetyLogic.h`, `MultiWifi.h`, `MultiWifiPolicy.h`, `WifiProfiles.h` và `config.h` riêng đang dùng. Không đưa token, mật khẩu hoặc firmware
@@ -83,18 +127,25 @@ Ngưỡng mV cần chỉnh theo nền không khí sạch; không coi mV là ppm.
    Không thay token, DB hoặc API AI. Backend vẫn một worker/replica như trước.
 2. Arduino IDE: **ESP32S3 Dev Module**, Flash **16MB**, **OPI PSRAM**, **USB CDC enabled**,
    partition APP ít nhất **3MB**. Chọn đúng COM đang xuất hiện.
-3. Library Manager: **WebSockets** (Markus Sattler), **ArduinoJson 7**, **WiFiManager**,
-   **OneWire** (Paul Stoffregen), **DallasTemperature** (Miles Burton).
+3. Library Manager: **WebSockets** (Markus Sattler), **ArduinoJson 7**, **WiFiManager**.
+   OneWire và DallasTemperature được kèm trong `ParkingCameraWS/src/`; giữ nguyên thư mục
+   này khi sao chép sketch. Bản OneWire kèm theo đã sửa giới hạn xuất GPIO của ESP32 cổ điển
+   để DS18B20 hoạt động trên GPIO41 của ESP32-S3. Không thay bằng OneWire 2.3.8 chưa vá.
    PlatformIO đã ghim phiên bản. Không dùng `ESP32Servo` hoặc `LiquidCrystal_I2C` trong sketch này:
    driver PWM và LCD PCF8574 đã nằm trong `BoardHardware.h`.
 4. Giữ `config.h` riêng đã có token/CA và pin camera; nạp sketch từ đúng thư mục.
    Tắt Serial Monitor đang giữ COM. Mã không xóa Wi-Fi NVS đã lưu.
 5. Nếu dùng PlatformIO: `pio run -e esp32s3_camera`; nạp bằng
    `pio run -e esp32s3_camera -t upload --upload-port COMx`.
-6. Serial 115200: xem dòng `PCB v2.1.1 ... monitoring started`, LCD online 0x27/0x3f,
+6. Serial 115200: xem dòng `PCB v2.1.1 ... monitoring started`, `DS18B20 GPIO41: 1 device(s)`, LCD online,
    camera PID/QXGA, Wi-Fi connected và Server ready. LCD không phát hiện vẫn chạy các phần khác.
    LCD driver dành cho backpack PCF8574 phổ biến: RS=P0, RW=P1, EN=P2, BL=P3, D4..7=P4..7.
-   Nếu địa chỉ/pin backpack khác, cần sửa driver theo module thực tế.
+   Driver dò 0x27/0x3f trước rồi toàn bộ dải PCF8574/PCF8574A (0x20–0x27,
+   0x38–0x3f), thử cả hai thứ tự SDA/SCL để chẩn đoán giắc ngoài bị đảo, ở 50kHz.
+   Log online ghi hai GPIO thực tế. Nếu chỉ nhận khi SDA47/SCL21 thì cần đối chiếu lại
+   dây SDA/SCL ngoài. `no PCF8574 ACK with either SDA/SCL order` không phải xác nhận LCD hỏng:
+   kiểm tra nguồn LV/HV, GND, kênh chuyển mức, dây và backpack trước.
+   Nếu pin backpack khác sơ đồ PCF8574 trên, cần sửa driver theo module thực tế.
 7. Wi-Fi nhiều mạng: AP `ParkingCam-Setup-XXXXXX`, mật khẩu `parking123`, trang
    `http://192.168.4.1`. Giữ BOOT 3 giây khi đang chạy để thêm/đổi mạng. **Configure WiFi**
    thêm một mạng, không xóa mạng khác; cùng SSID thì cập nhật mật khẩu. Tối đa 5 mạng.

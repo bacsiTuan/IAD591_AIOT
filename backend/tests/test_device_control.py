@@ -302,3 +302,43 @@ def test_flood_simulation_is_labelled_as_test(db, monkeypatch):
         ws.send_json(pcb_telemetry(version,flood_alarm=True,flood_test=True,gate_state="raising",gate_angle=100))
         assert ws.receive_json()["type"] == "telemetry_ack"; wait_notification(client,"sent")
         assert "TEST ALARM" in notify.call_args.args[0] and "FLOOD ALERT" not in notify.call_args.args[0]
+
+
+def test_telegram_fire_and_flood_work_with_local_outputs_disabled(db, monkeypatch):
+    notify = AsyncMock(return_value=True)
+    monkeypatch.setattr(service.telegram, "send_message", notify)
+    with TestClient(app) as client, client.websocket_connect(BASE+"/ws", headers=HEADERS) as ws:
+        ready = ws.receive_json()
+        assert ready["supports_output_flags"] is True
+        ws.send_json({"type":"hello", "safety_version":2})
+        version = ws.receive_json()["version"]
+        report = pcb_telemetry(version, buzzer_enabled=False, lcd_enabled=False,
+                               lcd_ok=None, buzzer_on=False, test_alarm=True, alarm_id="notify-fire")
+        ws.send_json(report)
+        assert ws.receive_json()["type"] == "telemetry_ack"
+        state = wait_notification(client, "sent")
+        text = notify.call_args.args[0]
+        assert "TEST ALARM - FIRE (simulated)" in text and "FLOOD ALERT" not in text
+        assert "UTC+7" in text and "Temperature: 25.5 C" in text
+        assert state["telemetry"]["buzzer_enabled"] is False
+        assert state["telemetry"]["lcd_enabled"] is False
+        ws.send_json(report)
+        assert ws.receive_json()["type"] == "telemetry_ack"
+        ws.send_json(pcb_telemetry(version, buzzer_enabled=False, lcd_enabled=False,
+                                   lcd_ok=None, buzzer_on=False, flood_test=True, flood_alarm=True,
+                                   gate_state="raising", gate_angle=100, alarm_id="notify-flood"))
+        assert ws.receive_json()["type"] == "telemetry_ack"
+        wait_notification(client, "sent")
+        assert notify.call_count == 2
+        text = notify.call_args.args[0]
+        assert "TEST ALARM - FLOOD (simulated)" in text and "FLOOD ALERT" not in text
+        assert "GPIO42=1" in text
+
+
+@pytest.mark.parametrize("invalid", [
+    {"buzzer_enabled":False, "buzzer_on":True},
+    {"lcd_enabled":False, "lcd_ok":True},
+])
+def test_disabled_local_outputs_cannot_claim_active_hardware(invalid):
+    with pytest.raises(ValueError):
+        service.Telemetry.model_validate(pcb_telemetry("version", **invalid))

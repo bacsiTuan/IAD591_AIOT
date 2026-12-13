@@ -1,5 +1,19 @@
 # ESP32 camera capture over WebSocket
 
+The current demo disables the local LCD and buzzer and uses backend Telegram
+alerts for fire and flood. The v1 ready message now advertises
+`supports_output_flags: true`. A compatible device includes optional
+`lcd_enabled` and `buzzer_enabled` telemetry fields; older devices default to
+enabled. Disabled outputs cannot claim a connected LCD or an active buzzer.
+Firmware only includes these new fields after the server advertises support,
+so it can reconnect to an older deployment without invalid telemetry.
+
+`test_alarm` sends a labelled FIRE simulation; `test_flood` sends a labelled FLOOD
+simulation and still commands the model servo. Neither test confirms real smoke,
+water detection or actual gate position. Active episodes are deduplicated by
+alarm ID and failed Telegram delivery retries after a cooldown. Clearing an
+alert is recorded in the dashboard history and does not send a safety guarantee.
+
 The Python backend sends a capture command to an ESP32-S3. The device captures a fresh
 JPEG and sends it as **one binary WebSocket message on the same connection**. The
 backend runs the existing OpenAI, parking-session, billing and Telegram pipeline.
@@ -125,8 +139,10 @@ at 2048x1536 after upload; this does not guarantee plate readability or lens foc
    **16M Flash (3MB APP/9.9MB FATFS)**, PSRAM **OPI PSRAM**, USB Mode **Hardware CDC
    and JTAG**, **USB CDC On Boot: Enabled**, Upload Mode **UART0 / Hardware CDC**,
    Upload Speed **115200** for initial bring-up. Install **WebSockets by Markus Sattler**
-   and **ArduinoJson 7**, plus **WiFiManager by tzapu** (2.0.17), **OneWire** and
-   **DallasTemperature** from Library Manager.
+   and **ArduinoJson 7**, plus **WiFiManager by tzapu** (2.0.17) from Library Manager.
+   Keep the sketch's `src/` directory: it bundles DallasTemperature and OneWire with
+   an ESP32-S3 output-pin fix required for the PCB's DS18B20 on GPIO41. Do not replace
+   it with the unpatched OneWire 2.3.8 classic-ESP32 GPIO implementation.
    Upload and open Serial Monitor at 115200.
 4. The pin map matches the ESP32-S3-EYE reference used by the earlier test sketch.
    N16R8 specifies flash/PSRAM, not camera wiring: keep the pin map from your working

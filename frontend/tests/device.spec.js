@@ -97,7 +97,7 @@ test("PCB configuration saves float polarity, temperature and servo calibration"
   const fake=await setup(page);await page.goto("/devices");
   await page.getByText("Sensor thresholds & warm-up",{exact:true}).click();
   await page.getByLabel("Temperature alarm (°C)",{exact:true}).fill("65.5");
-  await page.getByLabel("Float wet contact level",{exact:true}).selectOption("1");
+  await page.getByLabel("Water alarm input level",{exact:true}).selectOption("1");
   await page.getByLabel("Gate raised angle (degrees)",{exact:true}).fill("95");
   await page.getByRole("button",{name:"Save device settings"}).click();
   await expect(page.getByText(/Saved. Automatic capture is stopped/)).toBeVisible();
@@ -115,4 +115,18 @@ test("missing temperature never displays a zero-degree valid reading",async({pag
   await page.setViewportSize({width:390,height:844});
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.screenshot({path:".tmp/pcb-devices-mobile.png",fullPage:true});
+});
+
+test("Telegram demo hides buzzer actions and labels separate fire and flood tests",async({page})=>{
+  const fake=await setup(page);
+  fake.updateReading({buzzer_enabled:false,lcd_enabled:false,lcd_ok:null,buzzer_on:false});
+  await page.goto("/devices");
+  await expect(page.getByText("Disabled",{exact:true})).toHaveCount(2);
+  await expect(page.getByRole("button",{name:"Silence · 60 s"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Resume buzzer"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Test fire · Telegram",exact:true}).click();
+  expect(fake.calls[0].action).toBe("test_alarm");
+  await page.getByRole("button",{name:"Test flood · Telegram + gate",exact:true}).click();
+  expect(fake.calls[1].action).toBe("test_flood");
+  await expect(page.getByText(/Telegram alerts need Wi-Fi and the backend/)).toBeVisible();
 });

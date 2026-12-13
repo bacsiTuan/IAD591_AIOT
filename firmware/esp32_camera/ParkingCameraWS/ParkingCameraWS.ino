@@ -1,6 +1,7 @@
 /* ESP32-S3 N16R8: server command -> fresh JPEG -> same authenticated WS/WSS socket.
  * Arduino IDE: ESP32S3 Dev Module, Flash 16 MB, OPI PSRAM, USB CDC On Boot enabled.
- * Libraries: WebSockets (Links2004), ArduinoJson 7, WiFiManager, OneWire, DallasTemperature.
+ * Libraries: WebSockets (Links2004), ArduinoJson 7, WiFiManager.
+ * OneWire (ESP32-S3 GPIO41 fix) and DallasTemperature are bundled under src/.
  * Setup, protocol and TLS: ../../../docs/camera-websocket.md
  */
 #include <Arduino.h>
@@ -22,6 +23,7 @@
 #endif
 
 WebSocketsClient webSocket;
+bool serverSupportsOutputFlags = false;
 #include "DemoSafety.h"
 String authHeaders;
 String socketPath;
@@ -46,6 +48,7 @@ void sendDeviceMessage(const char *type, const String &requestId) {
 
 void onSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
   if (type == WStype_DISCONNECTED) {
+    serverSupportsOutputFlags = false;
     safetyRequest = "";
     activeRequest = "";
     captureRequested = false;
@@ -68,6 +71,7 @@ void onSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
     } else if (strcmp(kind, "device_command") == 0) {
       queueSafetyCommand(message);
     } else if (strcmp(kind, "ready") == 0) {
+      serverSupportsOutputFlags = message["supports_output_flags"] | false;
       maxImageBytes = message["max_image_bytes"] | maxImageBytes;
       Serial.println("Server ready. Waiting for a capture command.");
     } else if (strcmp(kind, "capture") == 0) {

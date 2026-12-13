@@ -14,6 +14,13 @@ TwoWire lcdWire(LCD_I2C_PORT);
 // PCB v2.1.1 unchanged; the external buzzer NPN driver moves to GPIO40.
 constexpr int MQ2_ADC_PIN = 1, DS18B20_PIN = 41, FLOAT_PIN = 42;
 constexpr int LCD_SDA_PIN = 21, LCD_SCL_PIN = 47, SERVO_PIN = 14, BUZZER_PIN = 40;
+// Current model: powered red S/+/- probe, used only as a digital-input experiment.
+// GPIO42 has no ADC. This does not implement an adjustable analog water threshold.
+// Set false when returning to a two-wire dry-contact float (which needs INPUT_PULLUP).
+constexpr bool WATER_RED_DIRECT_DEMO = true;
+constexpr uint8_t WATER_DEFAULT_WET_LEVEL = WATER_RED_DIRECT_DEMO ? HIGH : LOW;
+// Current presentation uses Telegram alerts; disconnect these local modules.
+constexpr bool LOCAL_BUZZER_ENABLED = false, LOCAL_LCD_ENABLED = false;
 constexpr bool freeCameraPin(int pin) {
   return pin != CAM_SDA && pin != CAM_SCL && pin != CAM_XCLK && pin != CAM_PCLK
     && pin != CAM_VSYNC && pin != CAM_HREF && pin != CAM_PWDN && pin != CAM_RESET
@@ -53,20 +60,34 @@ class ParkingLcd {
  public:
   bool ready = false;
   uint8_t address = 0;
+  uint8_t sdaPin = LCD_SDA_PIN, sclPin = LCD_SCL_PIN;
   bool begin() {
-    if (!lcdWire.begin(LCD_SDA_PIN, LCD_SCL_PIN, 100000)) return false;
-    lcdWire.setTimeOut(10);
-    address = 0;
-    const uint8_t candidates[] = {0x27, 0x3f};
-    for (uint8_t candidate : candidates) {
-      lcdWire.beginTransmission(candidate);
-      if (lcdWire.endTransmission() == 0) { address = candidate; break; }
+    ready = false; address = 0;
+    // Check the PCB order first, then diagnose an exchanged external SDA/SCL lead.
+    // This controller belongs only to the LCD, never the camera's SCCB bus.
+    for (uint8_t reversed = 0; reversed < 2 && !address; ++reversed) {
+      lcdWire.end();
+      sdaPin = reversed ? LCD_SCL_PIN : LCD_SDA_PIN;
+      sclPin = reversed ? LCD_SDA_PIN : LCD_SCL_PIN;
+      if (!lcdWire.begin(sdaPin, sclPin, 50000)) continue;
+      lcdWire.setTimeOut(25);
+      if (probe(0x27) || probe(0x3f)) break;
+      // PCF8574/PCF8574A address straps are not always set to 0x27/0x3F.
+      for (uint8_t candidate = 0x20; candidate <= 0x27 && !address; ++candidate) probe(candidate);
+      for (uint8_t candidate = 0x38; candidate <= 0x3f && !address; ++candidate) probe(candidate);
     }
-    if (!address) return false;
-    ready = true; delay(50);
-    nibble(0x30, false); delay(5); nibble(0x30, false); delayMicroseconds(150);
-    nibble(0x30, false); nibble(0x20, false);
-    send(0x28, false); send(0x0c, false); send(0x06, false); send(0x01, false); delay(2);
+    if (!address) {
+      lcdWire.end();
+      pinMode(LCD_SDA_PIN, INPUT_PULLUP); pinMode(LCD_SCL_PIN, INPUT_PULLUP);
+      Serial.printf("LCD: no PCF8574 ACK with either SDA/SCL order; GPIO21=%d GPIO47=%d.\n",
+                    digitalRead(LCD_SDA_PIN), digitalRead(LCD_SCL_PIN));
+      return false;
+    }
+    ready = true; delay(80);
+    nibble(0x30, false); delay(5); nibble(0x30, false); delay(1);
+    nibble(0x30, false); delay(1); nibble(0x20, false); delay(1);
+    send(0x28, false); send(0x08, false); send(0x01, false); delay(3);
+    send(0x06, false); send(0x0c, false);
     return ready;
   }
   void line(uint8_t row, const char *value) {
@@ -79,6 +100,12 @@ class ParkingLcd {
     }
   }
  private:
+  bool probe(uint8_t candidate) {
+    lcdWire.beginTransmission(candidate);
+    if (lcdWire.endTransmission() != 0) return false;
+    address = candidate;
+    return true;
+  }
   void nibble(uint8_t bits, bool data) {
     if (!ready) return;
     uint8_t value = (bits & 0xf0) | 0x08 | (data ? 0x01 : 0);

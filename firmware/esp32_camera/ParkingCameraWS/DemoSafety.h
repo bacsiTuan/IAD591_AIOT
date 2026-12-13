@@ -1,7 +1,7 @@
 #pragma once
 #include <Preferences.h>
-#include <OneWire.h>
-#include <DallasTemperature.h>
+#include "src/OneWire/OneWire.h"
+#include "src/DallasTemperature/DallasTemperature.h"
 #include "esp_timer.h"
 #include "SafetyLogic.h"
 #include "BoardHardware.h"
@@ -37,13 +37,14 @@ bool validSafetySettings(const SafetySettings &s) {
 }
 
 void loadSafetySettings() {
+  safetySettings.floatWetLevel = WATER_DEFAULT_WET_LEVEL;
   Preferences p;
   if (!p.begin("parking-safety", true)) return;
   SafetySettings next;
   next.mq2Threshold = p.getUShort("mq2", 1500); next.hysteresis = p.getUShort("hysteresis", 150);
   next.warmupSeconds = p.getUInt("warmup", 120); next.triggerMs = p.getUInt("trigger", 3000);
   next.clearMs = p.getUInt("clear", 10000); next.temperatureThreshold = p.getFloat("temp", 60);
-  next.temperatureHysteresis = p.getFloat("temp_hyst", 5); next.floatWetLevel = p.getUChar("wet_level", 0);
+  next.temperatureHysteresis = p.getFloat("temp_hyst", 5); next.floatWetLevel = p.getUChar("wet_level", WATER_DEFAULT_WET_LEVEL);
   next.floatDebounceMs = p.getUInt("float_db", 1000); next.floatClearMs = p.getUInt("float_clear", 3000);
   next.servoClosedAngle = p.getUChar("gate_closed", 10); next.servoRaisedAngle = p.getUChar("gate_raised", 100);
   next.servoTravelMs = p.getUInt("gate_ms", 2000);
@@ -61,7 +62,7 @@ void configureSafety(JsonDocument &message) {
   next.triggerMs = (c["trigger_seconds"] | 3U) * 1000; next.clearMs = (c["clear_seconds"] | 10U) * 1000;
   next.temperatureThreshold = c["temperature_threshold_c"] | 60.0f;
   next.temperatureHysteresis = c["temperature_hysteresis_c"] | 5.0f;
-  next.floatWetLevel = c["float_wet_level"] | 0;
+  next.floatWetLevel = c["float_wet_level"] | WATER_DEFAULT_WET_LEVEL;
   next.floatDebounceMs = c["float_debounce_ms"] | 1000U; next.floatClearMs = c["float_clear_ms"] | 3000U;
   next.servoClosedAngle = c["servo_closed_angle"] | 10; next.servoRaisedAngle = c["servo_raised_angle"] | 100;
   next.servoTravelMs = c["servo_travel_ms"] | 2000U;
@@ -86,6 +87,7 @@ void safetyTask(void *) {
   OneWire oneWire(DS18B20_PIN);
   DallasTemperature thermometer(&oneWire);
   thermometer.begin(); thermometer.setResolution(12); thermometer.setWaitForConversion(false);
+  Serial.printf("DS18B20 GPIO%d: %u device(s), bundled OneWire S3 pin fix.\n", DS18B20_PIN, thermometer.getDeviceCount());
   thermometer.requestTemperatures();
   bool converting = true, temperatureValid = false, servoHealthy = setupGateServo();
   uint32_t conversionAt = millis(), lastTemperatureAt = 0, lastProbe = millis(), lastSample = millis() - 500;
@@ -111,6 +113,7 @@ void safetyTask(void *) {
     if (!converting && now - conversionAt >= 1000) {
       if (!temperatureValid && now - lastProbe >= 5000) {
         thermometer.begin(); thermometer.setResolution(12); thermometer.setWaitForConversion(false); lastProbe = now;
+        Serial.printf("DS18B20 recheck GPIO%d: %u device(s).\n", DS18B20_PIN, thermometer.getDeviceCount());
       }
       thermometer.requestTemperatures(); conversionAt = now; converting = true;
     }
@@ -130,8 +133,8 @@ void safetyTask(void *) {
     if (servoHealthy && logic.gateInitialized && previousAngle != logic.gateAngle) {
       servoHealthy = writeGateServo(logic.gateAngle); previousAngle = logic.gateAngle;
     }
-    bool buzzer = logic.audible(now, servoHealthy);
-    digitalWrite(BUZZER_PIN, buzzer ? HIGH : LOW);
+    bool buzzer = LOCAL_BUZZER_ENABLED && logic.audible(now, servoHealthy);
+    if (LOCAL_BUZZER_ENABLED) digitalWrite(BUZZER_PIN, buzzer ? HIGH : LOW);
     uint8_t gate = !servoHealthy ? 5 : !logic.gateInitialized ? 0
       : logic.gateRaised ? (logic.gateMoving ? 3 : 4) : (logic.gateMoving ? 1 : 2);
     portENTER_CRITICAL(&safetyMux);
@@ -161,7 +164,7 @@ void lcdTask(void *) {
   for (;;) {
     if (!parkingLcd.ready && millis() - retryAt >= 5000) {
       retryAt = millis(); initialized = parkingLcd.begin();
-      if (initialized) Serial.printf("LCD 16x2 online at 0x%02x, SDA21/SCL47.\n", parkingLcd.address);
+      if (initialized) Serial.printf("LCD 16x2 online at 0x%02x, SDA%u/SCL%u.\n", parkingLcd.address, parkingLcd.sdaPin, parkingLcd.sclPin);
     }
     SafetyReading r;
     portENTER_CRITICAL(&safetyMux); r = safetyReading; portEXIT_CRITICAL(&safetyMux);
@@ -182,14 +185,19 @@ void lcdTask(void *) {
 }
 
 void setupSafety() {
-  pinMode(BUZZER_PIN, OUTPUT); digitalWrite(BUZZER_PIN, LOW);
-  pinMode(MQ2_ADC_PIN, INPUT); pinMode(FLOAT_PIN, INPUT_PULLUP);
+  if (LOCAL_BUZZER_ENABLED) { digitalWrite(BUZZER_PIN, LOW); pinMode(BUZZER_PIN, OUTPUT); }
+  else pinMode(BUZZER_PIN, INPUT); // Module must be physically disconnected.
+  pinMode(MQ2_ADC_PIN, INPUT); pinMode(FLOAT_PIN, WATER_RED_DIRECT_DEMO ? INPUT : INPUT_PULLUP);
+  Serial.printf("Water GPIO42: %s; digital HIGH/LOW only, no analog level measurement.\n",
+                WATER_RED_DIRECT_DEMO ? "red-probe direct demo, internal pull-up OFF" : "two-wire float, internal pull-up ON");
   analogReadResolution(12); analogSetPinAttenuation(MQ2_ADC_PIN, ADC_11db);
   loadSafetySettings();
   snprintf(safetyBootId, sizeof(safetyBootId), "%08lx%08lx", static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
   safetyTaskReady = xTaskCreatePinnedToCore(safetyTask, "parking-safety", 6144, nullptr, 2, nullptr, 1) == pdPASS;
-  bool lcdTaskReady = xTaskCreatePinnedToCore(lcdTask, "parking-lcd", 4096, nullptr, 1, nullptr, 1) == pdPASS;
-  Serial.println(safetyTaskReady ? "PCB v2.1.1: MQ2/DS18B20/float/servo/buzzer monitoring started." : "ERROR: safety task could not start.");
+  bool lcdTaskReady = !LOCAL_LCD_ENABLED || xTaskCreatePinnedToCore(lcdTask, "parking-lcd", 4096, nullptr, 1, nullptr, 1) == pdPASS;
+  Serial.println(safetyTaskReady ? "PCB v2.1.1: MQ2/DS18B20/water/servo monitoring started; alarms sent through backend Telegram." : "ERROR: safety task could not start.");
+  if (!LOCAL_BUZZER_ENABLED) Serial.println("Local buzzer disabled: GPIO40 is input; disconnect buzzer module.");
+  if (!LOCAL_LCD_ENABLED) Serial.println("Local LCD disabled: no I2C initialization or LCD task.");
   if (!lcdTaskReady) Serial.println("ERROR: LCD task could not start.");
 }
 
@@ -228,7 +236,12 @@ void sendSafetyTelemetry() {
   report["float_ready"] = r.floatReady; report["float_wet"] = r.floatWet;
   report["flood_alarm"] = r.flood; report["flood_test"] = r.floodTest;
   report["gate_state"] = gateLabel(r.gate); report["gate_angle"] = r.angle;
-  report["servo_ok"] = r.servo; report["lcd_ok"] = r.lcd;
+  report["servo_ok"] = r.servo;
+  if (LOCAL_LCD_ENABLED) report["lcd_ok"] = r.lcd; else report["lcd_ok"] = nullptr;
+  if (serverSupportsOutputFlags) {
+    report["lcd_enabled"] = LOCAL_LCD_ENABLED;
+    report["buzzer_enabled"] = LOCAL_BUZZER_ENABLED;
+  }
   report["warming_up"] = r.warm; report["sensor_alarm"] = r.alarm; report["test_alarm"] = r.test;
   report["buzzer_on"] = r.buzzer; report["silenced"] = r.silenced;
   report["alarm_id"] = String(safetyBootId) + "-" + r.sequence;

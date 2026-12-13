@@ -2,7 +2,7 @@
 import asyncio
 import logging
 from contextlib import suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import Literal
 from uuid import uuid4
@@ -71,6 +71,8 @@ class Telemetry(BaseModel):
     gate_angle: int | None = Field(default=None, ge=0, le=180)
     servo_ok: bool | None = None
     lcd_ok: bool | None = None
+    lcd_enabled: bool = True
+    buzzer_enabled: bool = True
     warming_up: bool
     sensor_alarm: bool
     test_alarm: bool
@@ -82,6 +84,10 @@ class Telemetry(BaseModel):
 
     @model_validator(mode="after")
     def alarm_identity(self):
+        if not self.buzzer_enabled and self.buzzer_on:
+            raise ValueError("A disabled buzzer cannot report active output")
+        if not self.lcd_enabled and self.lcd_ok is True:
+            raise ValueError("A disabled LCD cannot report an active connection")
         if (self.sensor_alarm or self.test_alarm or self.flood_alarm or self.flood_test) and not self.alarm_id:
             raise ValueError("An active alarm needs an episode ID")
         if self.hardware_profile == "pcb-v2.1.1-float":
@@ -184,6 +190,35 @@ def record_notification(device_id, alarm_id, delivered):
             db.commit()
 
 
+def format_device_alert(device_id, report):
+    """Describe the observed state; simulated fire/flood never claims a real incident."""
+    labels = []
+    if report.sensor_alarm:
+        labels.append("SMOKE / TEMPERATURE ALERT" if report.hardware_profile != "legacy-mq" else "SMOKE / GAS ALERT")
+    real_flood = report.flood_alarm and (not report.flood_test or report.float_wet)
+    if real_flood:
+        labels.append("FLOOD ALERT")
+    if report.test_alarm:
+        labels.append("TEST ALARM - FIRE (simulated)")
+    if report.flood_test:
+        labels.append("TEST ALARM - FLOOD (simulated)")
+    if not labels:
+        labels.append("DEVICE ALERT")
+    timestamp = datetime.now(timezone(timedelta(hours=7))).strftime("%Y-%m-%d %H:%M:%S UTC+7")
+    lines = [" + ".join(labels), f"Device: {device_id}", f"Time: {timestamp}",
+             f"MQ-2 ADC: {report.mq2_mv} mV",
+             f"MQ warm-up: {'pending' if report.warming_up else 'complete'}"]
+    if report.hardware_profile != "legacy-mq":
+        temperature = f"{report.temperature_c:.1f} C" if report.temperature_valid else "unavailable"
+        water = "wet input" if report.float_wet else "dry input" if report.float_ready else "unknown"
+        lines.extend([f"Temperature: {temperature}", f"Water: {water}; GPIO42={report.float_level}",
+                      f"Gate: {report.gate_state} (timed estimate, no position feedback)"])
+    else:
+        lines.append(f"MQ-135 ADC: {report.mq135_mv} mV")
+    lines.append("Inspect the model. These readings do not confirm a fire, water depth or physical gate position.")
+    return "\n".join(lines)
+
+
 class DeviceRuntime:
     def __init__(self):
         self.task = None
@@ -206,20 +241,7 @@ class DeviceRuntime:
                 self.notice_attempts[key] = monotonic()
                 # Bounded to one recent attempt per device; no credentials or images in messages.
                 self.notice_attempts = {k: v for k, v in self.notice_attempts.items() if v > monotonic() - 300}
-                real_flood = report.flood_alarm and (not report.flood_test or report.float_wet)
-                labels = []
-                if report.sensor_alarm:
-                    labels.append("SMOKE / TEMPERATURE ALERT" if report.hardware_profile != "legacy-mq" else "SMOKE / GAS ALERT")
-                if real_flood:
-                    labels.append("FLOOD ALERT")
-                if not labels:
-                    labels.append("TEST ALARM — simulated fire / flood")
-                temperature = f"{report.temperature_c:.1f} C" if report.temperature_valid else "unavailable"
-                detail = (f"Temperature: {temperature}; float: {'wet' if report.float_wet else 'dry' if report.float_ready else 'unknown'}\n"
-                          f"Gate: {report.gate_state} (timed estimate, no position feedback)\n") if report.hardware_profile != "legacy-mq" else f"MQ-135 ADC: {report.mq135_mv} mV\n"
-                text = (f"{' + '.join(labels)}\nCamera: {connection.device_id}\n"
-                        f"MQ-2 ADC: {report.mq2_mv} mV\n{detail}"
-                        "Inspect the model. Prototype indications do not confirm a fire or gate position.")
+                text = format_device_alert(connection.device_id, report)
                 try:
                     delivered = await telegram.send_message(text)
                 except Exception:

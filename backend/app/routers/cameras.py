@@ -331,7 +331,8 @@ async def camera_socket(websocket: WebSocket, device_id: str):
         return
     try:
         await connection.send({"type": "ready", "device_id": device_id, "protocol_version": 1,
-                               "max_image_bytes": MAX_IMAGE_BYTES, "heartbeat_interval_seconds": 15})
+                               "max_image_bytes": MAX_IMAGE_BYTES, "heartbeat_interval_seconds": 15,
+                               "supports_output_flags": True})
         connection.ready = True
         while True:
             try:
