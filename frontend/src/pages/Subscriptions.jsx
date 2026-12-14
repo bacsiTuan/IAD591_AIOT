@@ -131,6 +131,7 @@ export default function Subscriptions() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <div className="table-scroll">
         <table>
           <thead>
             <tr>
@@ -171,6 +172,7 @@ export default function Subscriptions() {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
     </section>
   );

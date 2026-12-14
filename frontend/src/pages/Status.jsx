@@ -119,9 +119,9 @@ export default function Status() {
         <section className="layout-panel" aria-labelledby="layout-heading">
           <div className="section-heading">
             <div>
-              <span className="eyebrow">{isCurbside?"CURBSIDE GAP SURVEY":"3D DIGITAL TWIN"}</span>
+              <span className="eyebrow">{isCurbside?"CURBSIDE GAP SURVEY":"GARAGE FLOOR MODEL"}</span>
               <h2 id="layout-heading">{isCurbside?"Curbside gaps":"Parking layout"}</h2>
-              <p>{isCurbside?"Visible free intervals along the monitored curb.":"Interactive 3D view synced with the latest AI occupancy scan."}</p>
+              <p>{isCurbside?"Visible free intervals along the monitored curb.":"Live visual map synced with the latest AI occupancy scan."}</p>
             </div>
             <span className="layout-count">{isCurbside?`${status.curbside?.summary.observed_gaps || 0} observed gaps`:`${slots.length} parking spaces`}</span>
           </div>
